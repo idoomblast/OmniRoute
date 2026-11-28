@@ -66,6 +66,8 @@ function seed() {
       { id: "custom-hidden-true", isHidden: true },
       { id: "custom-hidden-false", isHidden: false },
       { id: "Mixed-Case-Model", isHidden: true },
+      { id: "Exact-Case-Wins", isHidden: true },
+      { id: "exact-case-wins" },
       { id: "null-flag", isHidden: null },
       { id: "no-flag" },
       { id: "dup-first-no-flag" },
@@ -135,6 +137,8 @@ test("preload scope returns the same values as the per-call DB path", async () =
     compatHiddenTrue: getModelIsHidden(PROVIDER, "compat-hidden-true"),
     compatOnlyWhenCustomSilent: getModelIsHidden(PROVIDER, "no-flag"),
     caseInsensitiveCustomFallback: getModelIsHidden(PROVIDER, "mixed-case-model"),
+    exactCaseStopsCaseFallback: getModelIsHidden(PROVIDER, "exact-case-wins"),
+    exactCaseEntryStillHidden: getModelIsHidden(PROVIDER, "Exact-Case-Wins"),
     nullFlagBeatsCompat: getModelIsHidden(PROVIDER, "null-flag"),
     duplicateFirstEntryWins: getModelIsHidden(PROVIDER, "dup-first-no-flag"),
     unknown: getModelIsHidden(PROVIDER, "unknown-model"),
@@ -151,6 +155,8 @@ test("preload scope returns the same values as the per-call DB path", async () =
   assert.equal(dbHidden.compatHiddenTrue, true);
   assert.equal(dbHidden.compatOnlyWhenCustomSilent, true);
   assert.equal(dbHidden.caseInsensitiveCustomFallback, true);
+  assert.equal(dbHidden.exactCaseStopsCaseFallback, false);
+  assert.equal(dbHidden.exactCaseEntryStillHidden, true);
   assert.equal(dbHidden.nullFlagBeatsCompat, false);
   assert.equal(dbHidden.duplicateFirstEntryWins, false);
   assert.equal(dbHidden.unknown, false);
@@ -170,6 +176,8 @@ test("preload scope returns the same values as the per-call DB path", async () =
         compatHiddenTrue: getModelIsHidden(PROVIDER, "compat-hidden-true"),
         compatOnlyWhenCustomSilent: getModelIsHidden(PROVIDER, "no-flag"),
         caseInsensitiveCustomFallback: getModelIsHidden(PROVIDER, "mixed-case-model"),
+        exactCaseStopsCaseFallback: getModelIsHidden(PROVIDER, "exact-case-wins"),
+        exactCaseEntryStillHidden: getModelIsHidden(PROVIDER, "Exact-Case-Wins"),
         nullFlagBeatsCompat: getModelIsHidden(PROVIDER, "null-flag"),
         duplicateFirstEntryWins: getModelIsHidden(PROVIDER, "dup-first-no-flag"),
         unknown: getModelIsHidden(PROVIDER, "unknown-model"),

@@ -938,10 +938,15 @@ export function getModelIsHidden(providerId: string, modelId: string): boolean {
   if (preload) {
     const custom = preload.customHiddenByProvider.get(providerId)?.get(modelId);
     if (custom !== undefined) return custom;
-    const customCi = preload.customHiddenLowerByProvider
-      .get(providerId)
-      ?.get(modelId.toLowerCase());
-    if (customCi !== undefined) return customCi;
+    // `getCustomModelRow()` prefers an exact-id entry and stops there, so the
+    // case-insensitive fallback must not fire when one exists without `isHidden`.
+    const hasExactCustom = preload.customSeenByProvider.get(providerId)?.has(modelId) ?? false;
+    if (!hasExactCustom) {
+      const customCi = preload.customHiddenLowerByProvider
+        .get(providerId)
+        ?.get(modelId.toLowerCase());
+      if (customCi !== undefined) return customCi;
+    }
     return preload.compatHiddenByProvider.get(providerId)?.get(modelId) ?? false;
   }
 

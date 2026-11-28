@@ -42,6 +42,13 @@ export interface ModelCatalogPreload {
   readonly customHiddenByProvider: ReadonlyMap<string, ReadonlyMap<string, boolean>>;
   /** Same as `customHiddenByProvider`, keyed by lowercased model id (case-insensitive fallback). */
   readonly customHiddenLowerByProvider: ReadonlyMap<string, ReadonlyMap<string, boolean>>;
+  /**
+   * provider -> model ids that have an exact `customModels` entry, whether or
+   * not that entry carries `isHidden`. `getCustomModelRow()` stops at the first
+   * exact match, so the case-insensitive fallback below must only apply when
+   * this set has no entry for the id.
+   */
+  readonly customSeenByProvider: ReadonlyMap<string, ReadonlySet<string>>;
   /** provider -> model -> `isHidden` from the modelCompatOverrides entry. */
   readonly compatHiddenByProvider: ReadonlyMap<string, ReadonlyMap<string, boolean>>;
   /** provider -> modelId -> override key -> value. */
@@ -117,7 +124,10 @@ function addHidden(
  */
 function loadHiddenFlagMaps(): Pick<
   ModelCatalogPreload,
-  "customHiddenByProvider" | "customHiddenLowerByProvider" | "compatHiddenByProvider"
+  | "customHiddenByProvider"
+  | "customHiddenLowerByProvider"
+  | "customSeenByProvider"
+  | "compatHiddenByProvider"
 > {
   const customHiddenByProvider = new Map<string, Map<string, boolean>>();
   const customHiddenLowerByProvider = new Map<string, Map<string, boolean>>();
@@ -170,7 +180,12 @@ function loadHiddenFlagMaps(): Pick<
     }
   }
 
-  return { customHiddenByProvider, customHiddenLowerByProvider, compatHiddenByProvider };
+  return {
+    customHiddenByProvider,
+    customHiddenLowerByProvider,
+    customSeenByProvider: customSeen,
+    compatHiddenByProvider,
+  };
 }
 
 /**
