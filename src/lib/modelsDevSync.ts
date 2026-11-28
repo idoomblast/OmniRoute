@@ -18,6 +18,7 @@
  */
 
 import { getDbInstance } from "./db/core";
+import { getActiveModelCatalogPreload } from "./db/catalogPreload";
 import { invalidateDbCache } from "./db/readCache";
 import { backupDbFile } from "./db/backup";
 
@@ -197,6 +198,13 @@ function mapCapabilityRecord(record: Record<string, unknown>): ModelCapabilityEn
  * Read synced pricing from `models_dev_pricing` namespace.
  */
 export function getModelsDevPricing(): PricingByProvider {
+  // Catalog builds parse the whole namespace once instead of re-reading and
+  // re-parsing every provider blob on each per-model pricing lookup.
+  const preload = getActiveModelCatalogPreload();
+  if (preload) {
+    return preload.modelsDevPricing as unknown as PricingByProvider;
+  }
+
   const db = getDbInstance();
   const rows = db
     .prepare("SELECT key, value FROM key_value WHERE namespace = 'models_dev_pricing'")

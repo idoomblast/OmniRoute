@@ -36,6 +36,7 @@ import {
 } from "@omniroute/open-sse/services/autoCombo/builtinCatalog";
 import { getAllSyncedAvailableModels, type SyncedAvailableModel } from "@/lib/db/models";
 import { getModelCatalogCacheVersion } from "@/lib/db/readCache";
+import { withModelCatalogPreload } from "@/lib/db/catalogPreload";
 import { getCompatibleFallbackModels } from "@/lib/providers/managedAvailableModels";
 import { providerUsesCuratedModelsOnly } from "@/lib/providers/modelListingCapability";
 import { getOpenRouterCatalog } from "@/lib/catalog/openrouterCatalog";
@@ -197,8 +198,20 @@ async function buildCatalogPayload(
 
 /**
  * Original catalog builder. Runs once per unique cache key per TTL window.
+ *
+ * Wrapped in a build-local preload scope: capabilities, context overrides,
+ * hidden flags and models.dev pricing are bulk-loaded once instead of being
+ * re-queried per model (the cold-build N+1 that blocked the event loop for
+ * ~20 s and starved /healthz).
  */
 async function buildUnifiedModelsResponseCore(
+  request: Request,
+  corsHeaders: Record<string, string> = {}
+) {
+  return withModelCatalogPreload(() => buildUnifiedModelsResponseCoreInner(request, corsHeaders));
+}
+
+async function buildUnifiedModelsResponseCoreInner(
   request: Request,
   corsHeaders: Record<string, string> = {}
 ) {

@@ -1,4 +1,5 @@
 import { getDbInstance } from "./core";
+import { contextOverrideKey, getActiveModelCatalogPreload } from "./catalogPreload";
 
 /**
  * Feature 5004 — self-correcting context-window overrides.
@@ -36,7 +37,10 @@ function isPositiveInteger(value: unknown): value is number {
   return typeof value === "number" && Number.isInteger(value) && value > 0;
 }
 
-function normalizeKey(provider: unknown, modelId: unknown): { provider: string; modelId: string } | null {
+function normalizeKey(
+  provider: unknown,
+  modelId: unknown
+): { provider: string; modelId: string } | null {
   const p = typeof provider === "string" ? provider.trim() : "";
   const m = typeof modelId === "string" ? modelId.trim() : "";
   if (!p || !m) return null;
@@ -60,6 +64,12 @@ export function getModelContextOverrideRecord(
 ): ModelContextOverride | null {
   const key = normalizeKey(provider, modelId);
   if (!key) return null;
+
+  const preload = getActiveModelCatalogPreload();
+  if (preload) {
+    return preload.contextOverrides.get(contextOverrideKey(key.provider, key.modelId)) ?? null;
+  }
+
   try {
     const row = getDbInstance()
       .prepare(

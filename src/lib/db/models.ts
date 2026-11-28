@@ -5,6 +5,7 @@
  */
 
 import { getDbInstance } from "./core";
+import { getActiveModelCatalogPreload } from "./catalogPreload";
 import { backupDbFile } from "./backup";
 import { getProviderConnectionsCount } from "./providers";
 import { type JsonRecord, asRecord, toNonEmptyString, getKeyValue } from "./models/shared";
@@ -931,6 +932,19 @@ export function getModelPreserveOpenAIDeveloperRole(
  * Check if the model is flagged as hidden from the public catalog.
  */
 export function getModelIsHidden(providerId: string, modelId: string): boolean {
+  // Cold catalog builds preload both namespaces once; the per-model DB path
+  // below is what made /v1/models issue thousands of synchronous queries.
+  const preload = getActiveModelCatalogPreload();
+  if (preload) {
+    const custom = preload.customHiddenByProvider.get(providerId)?.get(modelId);
+    if (custom !== undefined) return custom;
+    const customCi = preload.customHiddenLowerByProvider
+      .get(providerId)
+      ?.get(modelId.toLowerCase());
+    if (customCi !== undefined) return customCi;
+    return preload.compatHiddenByProvider.get(providerId)?.get(modelId) ?? false;
+  }
+
   const m = getCustomModelRow(providerId, modelId);
   if (m && Object.prototype.hasOwnProperty.call(m, "isHidden")) {
     return Boolean(m.isHidden);

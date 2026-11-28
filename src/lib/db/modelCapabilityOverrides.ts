@@ -1,4 +1,5 @@
 import { getDbInstance } from "./core";
+import { capabilityOverrideKey, getActiveModelCatalogPreload } from "./catalogPreload";
 
 export type ModelCapabilityOverrideKey = "max_input_tokens" | "max_output_tokens" | "max_token";
 
@@ -78,6 +79,15 @@ export function getModelCapabilityOverride(
     // The caller pairs the bulk map with the key it was built for
     // (max_output_tokens or max_input_tokens in the #9199 snapshot).
     return bulkMaxTokenOverrides.get(target.provider)?.get(target.modelId) ?? null;
+  }
+
+  const preload = getActiveModelCatalogPreload();
+  if (preload) {
+    return (
+      preload.capabilityOverrides.get(
+        capabilityOverrideKey(target.provider, target.modelId, key)
+      ) ?? null
+    );
   }
 
   try {
