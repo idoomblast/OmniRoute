@@ -208,7 +208,14 @@ async function buildUnifiedModelsResponseCore(
   request: Request,
   corsHeaders: Record<string, string> = {}
 ) {
-  return withModelCatalogPreload(() => buildUnifiedModelsResponseCoreInner(request, corsHeaders));
+  try {
+    return withModelCatalogPreload(() => buildUnifiedModelsResponseCoreInner(request, corsHeaders));
+  } catch (error) {
+    // Preload runs before the async builder body; keep the route's original
+    // "Error fetching models:" log contract and let the caller map it to 500.
+    console.log("[catalog] Error fetching models:", error);
+    throw error;
+  }
 }
 
 async function buildUnifiedModelsResponseCoreInner(

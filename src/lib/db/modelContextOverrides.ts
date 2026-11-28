@@ -1,5 +1,5 @@
 import { getDbInstance } from "./core";
-import { contextOverrideKey, getActiveModelCatalogPreload } from "./catalogPreload";
+import { getActiveModelCatalogPreload } from "./catalogPreload";
 
 /**
  * Feature 5004 — self-correcting context-window overrides.
@@ -67,7 +67,7 @@ export function getModelContextOverrideRecord(
 
   const preload = getActiveModelCatalogPreload();
   if (preload) {
-    return preload.contextOverrides.get(contextOverrideKey(key.provider, key.modelId)) ?? null;
+    return preload.contextOverrides.get(key.provider)?.get(key.modelId) ?? null;
   }
 
   try {

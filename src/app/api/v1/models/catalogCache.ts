@@ -233,9 +233,13 @@ export async function resolveCachedCatalogResponse(
   if (!inflight) {
     inflight = runBuilder(buildPayload, request).then((payload) => storePayload(cacheKey, payload));
     catalogInFlight.set(cacheKey, inflight);
-    inflight.finally(() => {
+    // Clean up on settle without creating an unhandled derived rejection: a
+    // failed build (DB error, preload failure) rejects `inflight`, and the
+    // request awaiting it handles that rejection — the cleanup branch must not.
+    const clearInflight = () => {
       if (catalogInFlight.get(cacheKey) === inflight) catalogInFlight.delete(cacheKey);
-    });
+    };
+    void inflight.then(clearInflight, clearInflight);
   }
 
   const payload = await inflight;

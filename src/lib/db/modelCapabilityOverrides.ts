@@ -1,5 +1,5 @@
 import { getDbInstance } from "./core";
-import { capabilityOverrideKey, getActiveModelCatalogPreload } from "./catalogPreload";
+import { getActiveModelCatalogPreload } from "./catalogPreload";
 
 export type ModelCapabilityOverrideKey = "max_input_tokens" | "max_output_tokens" | "max_token";
 
@@ -83,11 +83,7 @@ export function getModelCapabilityOverride(
 
   const preload = getActiveModelCatalogPreload();
   if (preload) {
-    return (
-      preload.capabilityOverrides.get(
-        capabilityOverrideKey(target.provider, target.modelId, key)
-      ) ?? null
-    );
+    return preload.capabilityOverrides.get(target.provider)?.get(target.modelId)?.get(key) ?? null;
   }
 
   try {

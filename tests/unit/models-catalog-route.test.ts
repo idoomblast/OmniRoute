@@ -1344,18 +1344,17 @@ test("v1 models catalog returns 500 when model compatibility lookup crashes", as
 
   db.prepare = (sql) => {
     const statement = originalPrepare(sql);
-    if (String(sql) !== "SELECT value FROM key_value WHERE namespace = ? AND key = ?") {
+    // Crash injection covers both the per-namespace read and the catalog
+    // preload's bulk read of modelCompatOverrides/customModels.
+    if (!String(sql).includes("modelCompatOverrides")) {
       return statement;
     }
 
     return new Proxy(statement, {
       get(target, prop, receiver) {
-        if (prop === "get") {
-          return (...args) => {
-            if (args[0] === "modelCompatOverrides") {
-              throw new Error("compat lookup boom");
-            }
-            return target.get(...args);
+        if (prop === "get" || prop === "all") {
+          return () => {
+            throw new Error("compat lookup boom");
           };
         }
         return Reflect.get(target, prop, receiver);

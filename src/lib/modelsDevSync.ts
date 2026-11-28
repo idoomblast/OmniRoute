@@ -377,6 +377,26 @@ export function getSyncedCapability(
     return null;
   }
 
+  // Cold path with an active catalog build: read the bulk snapshot instead of
+  // preparing a per-model statement (110k+ prepares per cold /v1/models build).
+  const preload = getActiveModelCatalogPreload();
+  if (preload) {
+    const lookupPreloaded = (p: string): ModelCapabilityEntry | null => {
+      const row = preload.syncedCapabilities.get(p)?.get(modelId);
+      return row ? mapCapabilityRecord(row) : null;
+    };
+    const directPreloaded = lookupPreloaded(provider);
+    if (directPreloaded) return directPreloaded;
+    const fallbacksPreloaded = SYNCED_CAPABILITY_FALLBACK_ALIASES[provider];
+    if (fallbacksPreloaded) {
+      for (const alt of fallbacksPreloaded) {
+        const found = lookupPreloaded(alt);
+        if (found) return found;
+      }
+    }
+    return null;
+  }
+
   // Cold path: hit SQLite. Prepare the statement once, reuse for every alias.
   const db = getDbInstance();
   ensureCapabilitiesTable();
