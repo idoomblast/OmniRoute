@@ -15,8 +15,9 @@ export const ANTIGRAVITY_SHARED_MODELS = Object.freeze([
   // profile) advertises Low/Medium/High/Extra High (`xhigh`) as separate ids at
   // maxOutputTokens 262144, plus `gemini-4-hydrogen-sonar` as a distinct
   // smaller-output model (65536). Tier ids are served by the cli client profile only
-  // (ide answers 404) — see antigravityThinkingLevels.ts. Carbon/Argon/Neon exist in
-  // the catalog only as `*-disabled` entries, so they are not callable.
+  // (ide answers 404) — see antigravityThinkingLevels.ts. The sibling families
+  // (Neon/Carbon/Argon) are listed below on the same terms; the `*-disabled`
+  // variants only appear for accounts that are NOT entitled to them.
   {
     id: "gemini-4-hydrogen-xhigh",
     name: "Gemini 4 Hydrogen (Extra High)",
@@ -59,6 +60,102 @@ export const ANTIGRAVITY_SHARED_MODELS = Object.freeze([
   {
     id: "gemini-4-hydrogen-sonar",
     name: "Gemini 4 Hydrogen (Sonar)",
+    contextLength: 1048576,
+    maxOutputTokens: 65536,
+    supportsReasoning: true,
+    supportsVision: true,
+    toolCalling: true,
+  },
+  // Gemini 4 Neon / Carbon / Argon — the rest of the Gemini 4 tier surface.
+  // Same shape as Hydrogen: one id per rung, tier baked into the id, served by the
+  // cli client profile only (ide answers 404). Probed live 2026-11-29 against an
+  // entitled Pro account: every id below answered 200 at the declared output cap,
+  // and the cli catalog reports no `*-disabled` variants for that account. Rung sets
+  // are not uniform — Neon has four rungs, Carbon and Argon stop at High.
+  {
+    id: "gemini-4-neon-xhigh",
+    name: "Gemini 4 Neon (Extra High)",
+    contextLength: 1048576,
+    maxOutputTokens: 262144,
+    supportsReasoning: true,
+    supportsVision: true,
+    toolCalling: true,
+  },
+  {
+    id: "gemini-4-neon-high",
+    name: "Gemini 4 Neon (High)",
+    contextLength: 1048576,
+    maxOutputTokens: 262144,
+    supportsReasoning: true,
+    supportsVision: true,
+    toolCalling: true,
+  },
+  {
+    id: "gemini-4-neon-medium",
+    name: "Gemini 4 Neon (Medium)",
+    contextLength: 1048576,
+    maxOutputTokens: 262144,
+    supportsReasoning: true,
+    supportsVision: true,
+    toolCalling: true,
+  },
+  {
+    id: "gemini-4-neon-low",
+    name: "Gemini 4 Neon (Low)",
+    contextLength: 1048576,
+    maxOutputTokens: 262144,
+    supportsReasoning: true,
+    supportsVision: true,
+    toolCalling: true,
+  },
+  {
+    id: "gemini-4-carbon-high",
+    name: "Gemini 4 Carbon (High)",
+    contextLength: 1048576,
+    maxOutputTokens: 262144,
+    supportsReasoning: true,
+    supportsVision: true,
+    toolCalling: true,
+  },
+  {
+    id: "gemini-4-carbon-medium",
+    name: "Gemini 4 Carbon (Medium)",
+    contextLength: 1048576,
+    maxOutputTokens: 262144,
+    supportsReasoning: true,
+    supportsVision: true,
+    toolCalling: true,
+  },
+  {
+    id: "gemini-4-carbon-low",
+    name: "Gemini 4 Carbon (Low)",
+    contextLength: 1048576,
+    maxOutputTokens: 262144,
+    supportsReasoning: true,
+    supportsVision: true,
+    toolCalling: true,
+  },
+  {
+    id: "gemini-4-argon-high",
+    name: "Gemini 4 Argon (High)",
+    contextLength: 1048576,
+    maxOutputTokens: 65536,
+    supportsReasoning: true,
+    supportsVision: true,
+    toolCalling: true,
+  },
+  {
+    id: "gemini-4-argon-medium",
+    name: "Gemini 4 Argon (Medium)",
+    contextLength: 1048576,
+    maxOutputTokens: 65536,
+    supportsReasoning: true,
+    supportsVision: true,
+    toolCalling: true,
+  },
+  {
+    id: "gemini-4-argon-low",
+    name: "Gemini 4 Argon (Low)",
     contextLength: 1048576,
     maxOutputTokens: 65536,
     supportsReasoning: true,

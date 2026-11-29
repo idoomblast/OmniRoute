@@ -390,10 +390,80 @@ export const DEFAULT_PRICING_OAUTH = {
     // model — $1.50 input / $7.50 output / $0.075 cached per MTok (LiteLLM
     // gemini/gemini-4-hydrogen and vertex_ai/gemini-4-hydrogen agree);
     // `gemini-4-hydrogen-sonar` is priced from LiteLLM gmi/google/gemini-4-hydrogen
-    // (the smaller-output surface). Carbon ($2/$10) and Neon ($3/$15) are only
-    // `*-disabled` catalog entries, so no rows are registered for them. Without
-    // these rows getPricingForModel("ag", id) returns null and cost / quota
-    // calculations silently fall back to $0.
+    // (the smaller-output surface). Carbon ($2/$10/$0.10) and Neon ($3/$15/$0.15)
+    // follow the same LiteLLM rows under gemini/gemini-4-{carbon,neon}, and Argon is
+    // $2/$10/$0.10 (gemini/gemini-4-argon). Without these rows getPricingForModel
+    // ("ag", id) returns null and cost / quota calculations silently fall back to $0.
+    "gemini-4-neon-xhigh": {
+      input: 3,
+      output: 15,
+      cached: 0.15,
+      reasoning: 15,
+      cache_creation: 3,
+    },
+    "gemini-4-neon-high": {
+      input: 3,
+      output: 15,
+      cached: 0.15,
+      reasoning: 15,
+      cache_creation: 3,
+    },
+    "gemini-4-neon-medium": {
+      input: 3,
+      output: 15,
+      cached: 0.15,
+      reasoning: 15,
+      cache_creation: 3,
+    },
+    "gemini-4-neon-low": {
+      input: 3,
+      output: 15,
+      cached: 0.15,
+      reasoning: 15,
+      cache_creation: 3,
+    },
+    "gemini-4-carbon-high": {
+      input: 2,
+      output: 10,
+      cached: 0.1,
+      reasoning: 10,
+      cache_creation: 2,
+    },
+    "gemini-4-carbon-medium": {
+      input: 2,
+      output: 10,
+      cached: 0.1,
+      reasoning: 10,
+      cache_creation: 2,
+    },
+    "gemini-4-carbon-low": {
+      input: 2,
+      output: 10,
+      cached: 0.1,
+      reasoning: 10,
+      cache_creation: 2,
+    },
+    "gemini-4-argon-high": {
+      input: 2,
+      output: 10,
+      cached: 0.1,
+      reasoning: 10,
+      cache_creation: 2,
+    },
+    "gemini-4-argon-medium": {
+      input: 2,
+      output: 10,
+      cached: 0.1,
+      reasoning: 10,
+      cache_creation: 2,
+    },
+    "gemini-4-argon-low": {
+      input: 2,
+      output: 10,
+      cached: 0.1,
+      reasoning: 10,
+      cache_creation: 2,
+    },
     "gemini-4-hydrogen-xhigh": {
       input: 1.5,
       output: 7.5,

@@ -13,7 +13,10 @@
 //   - `gemini-4-hydrogen-sonar` does NOT implement XHIGH: it answers 400
 //     "Thinking level is unsupported: THINKING_LEVEL_XHIGH" for the fourth rung —
 //     one more reason tier ids must never resolve onto it.
-//   - Carbon/Argon/Neon exist in the catalog only as `*-disabled` entries.
+//   - Carbon/Argon/Neon were `*-disabled` entries on 2026-11-26 and are callable
+//     tier ids on an entitled account today (probed 2026-11-29: 200 at the declared
+//     output caps). Their tier ids follow the same cli-only rule; see
+//     antigravity-gemini4-families.test.ts for that surface.
 // FIRST import on purpose: it must evaluate before anything that transitively loads
 // `src/lib/db/core.ts` (the executor import below does). Setting DATA_DIR in this file's
 // body is NOT enough — the body runs after every hoisted import has already resolved it.
@@ -75,24 +78,49 @@ test("the catalog exposes exactly the four rungs the client shows", () => {
   assert.equal(xhigh?.supportsReasoning, true);
 });
 
-test("unreachable Gemini 4 models stay out of the catalog and alias map", () => {
-  // Carbon / Argon / Neon exist upstream only as `*-disabled` entries.
-  for (const id of ["gemini-4-carbon", "gemini-4-argon", "gemini-4-neon"]) {
+test("the disabled aliases of the sibling families stay out of the catalog", () => {
+  // Carbon / Argon / Neon are advertised as `*-disabled` entries for accounts that
+  // are NOT entitled to them; those ids must never be aliased or advertised. The
+  // entitled ids are covered by antigravity-gemini4-families.test.ts.
+  for (const id of [
+    "gemini-4-carbon-disabled",
+    "gemini-4-argon-disabled",
+    "gemini-4-neon-disabled",
+  ]) {
     assert.equal(Object.hasOwn(ANTIGRAVITY_MODEL_ALIASES, id), false, `${id} must not be aliased`);
     const publicIds = new Set(ANTIGRAVITY_PUBLIC_MODELS.map((model) => model.id));
     assert.equal(publicIds.has(id), false, `${id} must not be advertised`);
   }
 });
 
-test("tier detection is exact: only the four rung ids qualify", () => {
+test("tier detection covers every served rung and nothing else", () => {
   for (const modelId of TIER_IDS) {
     assert.equal(isAntigravityGemini4TierModel(modelId), true, modelId);
     assert.equal(isAntigravityGemini4TierModel(`antigravity/${modelId}`), true, modelId);
   }
-  // Not tier ids: the distinct sonar model, the tiered aliases, other families.
+  // Sibling families are tier ids too — same rung-in-id shape, same cli-only surface.
+  for (const modelId of [
+    "gemini-4-neon-xhigh",
+    "gemini-4-neon-high",
+    "gemini-4-neon-medium",
+    "gemini-4-neon-low",
+    "gemini-4-carbon-high",
+    "gemini-4-carbon-medium",
+    "gemini-4-carbon-low",
+    "gemini-4-argon-high",
+    "gemini-4-argon-medium",
+    "gemini-4-argon-low",
+  ]) {
+    assert.equal(isAntigravityGemini4TierModel(modelId), true, modelId);
+  }
+  // Not tier ids: the distinct sonar model, the tiered aliases, bare family ids,
+  // rungs a family does not serve, and other families.
   assert.equal(isAntigravityGemini4TierModel("gemini-4-hydrogen-sonar"), false);
   assert.equal(isAntigravityGemini4TierModel("gemini-4-hydrogen-tiered-xhigh"), false);
   assert.equal(isAntigravityGemini4TierModel("gemini-4-hydrogen"), false);
+  assert.equal(isAntigravityGemini4TierModel("gemini-4-neon"), false);
+  assert.equal(isAntigravityGemini4TierModel("gemini-4-argon-xhigh"), false);
+  assert.equal(isAntigravityGemini4TierModel("gemini-4-carbon-xhigh"), false);
   assert.equal(isAntigravityGemini4TierModel("gemini-3.8-flash-high"), false);
   assert.equal(isAntigravityGemini4TierModel(""), false);
   assert.equal(isAntigravityGemini4TierModel(null), false);
@@ -233,15 +261,16 @@ test("Gemini 4 tier ids carry specs and pricing rows", () => {
 // satisfies the first-attempt literal-id case was exactly the gap.
 
 test("F5: tier detection is a canonical id set, not a family wildcard", () => {
-  // A `gemini-4-[a-z]+-(low|medium|high|xhigh)` pattern matched carbon/argon/neon,
-  // which made the executor force the cli profile on them and strip their thinking
-  // fields — a contract violation for models this change must leave alone.
+  // A `gemini-4-[a-z]+-(low|medium|high|xhigh)` pattern would match rungs that do
+  // not exist upstream and force the cli profile on them; the exact set keeps those
+  // ids on the connection's configured profile. Carbon/Argon have no xhigh rung and
+  // `-sonar`/`-tiered-*` are separate models, so none of them are tier ids.
   for (const id of [
-    "gemini-4-carbon-high",
     "gemini-4-carbon-xhigh",
-    "gemini-4-argon-low",
-    "gemini-4-neon-medium",
+    "gemini-4-argon-xhigh",
+    "gemini-4-neon-unknown",
     "gemini-4-hydrogen-sonar-high",
+    "gemini-4-hydrogen-tiered-xhigh",
   ]) {
     assert.equal(isAntigravityGemini4TierModel(id), false, `${id} must not be a tier id`);
     assert.equal(resolveAntigravityClientProfileForModel(id), null, `${id} keeps its profile`);

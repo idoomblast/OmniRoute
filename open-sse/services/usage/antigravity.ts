@@ -303,11 +303,11 @@ async function fetchAntigravityUserQuotaCached(
  * response into the map built from the connection's primary profile. Existing
  * buckets win; only model ids the primary profile did not report are added.
  *
- * Gemini 4 Hydrogen tier ids are served by the cli identity only: the ide
- * catalog (and its retrieveUserQuota response) advertises just
- * `gemini-4-hydrogen-sonar`, while OmniRoute executes the four tier ids with the
+ * Gemini 4 tier ids (Hydrogen / Neon / Carbon / Argon) are served by the cli
+ * identity only: the ide catalog (and its retrieveUserQuota response) advertises
+ * just `gemini-4-hydrogen-sonar`, while OmniRoute executes every tier id with the
  * cli profile regardless of the connection's setting. Without this merge,
- * Provider Limits silently omits every Hydrogen tier the account can call.
+ * Provider Limits silently omits every Gemini 4 tier the account can call.
  */
 function mergeAntigravityUserQuotaBuckets(
   target: Map<string, JsonRecord>,

@@ -16,6 +16,15 @@ export const ANTIGRAVITY_MODEL_ALIASES = Object.freeze({
   "gemini-4-hydrogen": "gemini-4-hydrogen-high",
   "gemini-4-hydrogen-extra": "gemini-4-hydrogen-xhigh",
   "gemini-4-hydrogen-max": "gemini-4-hydrogen-xhigh",
+  // The sibling Gemini 4 families follow the same convention: the bare family name
+  // defaults to the High rung, and only Neon has a fourth rung to alias onto
+  // (Carbon and Argon stop at High upstream — `gemini-4-argon-xhigh` does not exist
+  // and answers 404, so no display alias may point at it).
+  "gemini-4-neon": "gemini-4-neon-high",
+  "gemini-4-neon-extra": "gemini-4-neon-xhigh",
+  "gemini-4-neon-max": "gemini-4-neon-xhigh",
+  "gemini-4-carbon": "gemini-4-carbon-high",
+  "gemini-4-argon": "gemini-4-argon-high",
   // Gemini 3.8 Flash tiers are served DIRECTLY by the live Cloud Code upstream
   // (v1internal:streamGenerateContent) at their own tier ids. -high/-medium/-low are
   // accepted verbatim; only the bare display id needs a default-tier alias.

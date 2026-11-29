@@ -279,6 +279,84 @@ export const MODEL_SPECS: Record<string, ModelSpec> = {
     supportsVision: true,
   },
 
+  // ── Gemini 4 Neon / Carbon / Argon (same live tier surface) ──────
+  // One spec per rung: the tier lives in the model id, so none of these carry a
+  // `defaultThinkingBudget` — a budget forwarded alongside the id can contradict it
+  // (argon rejects `xhigh` outright with HTTP 400). Output caps come from the live
+  // catalog: 262144 for Neon/Carbon, 65536 for Argon. Tier ids are served by the cli
+  // client profile only (ide answers 404).
+  "gemini-4-neon-xhigh": {
+    maxOutputTokens: 262144,
+    contextWindow: 1048576,
+    supportsThinking: true,
+    supportsTools: true,
+    supportsVision: true,
+    aliases: ["gemini-4-neon-extra", "gemini-4-neon-max"],
+  },
+  "gemini-4-neon-high": {
+    maxOutputTokens: 262144,
+    contextWindow: 1048576,
+    supportsThinking: true,
+    supportsTools: true,
+    supportsVision: true,
+  },
+  "gemini-4-neon-medium": {
+    maxOutputTokens: 262144,
+    contextWindow: 1048576,
+    supportsThinking: true,
+    supportsTools: true,
+    supportsVision: true,
+  },
+  "gemini-4-neon-low": {
+    maxOutputTokens: 262144,
+    contextWindow: 1048576,
+    supportsThinking: true,
+    supportsTools: true,
+    supportsVision: true,
+  },
+  "gemini-4-carbon-high": {
+    maxOutputTokens: 262144,
+    contextWindow: 1048576,
+    supportsThinking: true,
+    supportsTools: true,
+    supportsVision: true,
+  },
+  "gemini-4-carbon-medium": {
+    maxOutputTokens: 262144,
+    contextWindow: 1048576,
+    supportsThinking: true,
+    supportsTools: true,
+    supportsVision: true,
+  },
+  "gemini-4-carbon-low": {
+    maxOutputTokens: 262144,
+    contextWindow: 1048576,
+    supportsThinking: true,
+    supportsTools: true,
+    supportsVision: true,
+  },
+  "gemini-4-argon-high": {
+    maxOutputTokens: 65536,
+    contextWindow: 1048576,
+    supportsThinking: true,
+    supportsTools: true,
+    supportsVision: true,
+  },
+  "gemini-4-argon-medium": {
+    maxOutputTokens: 65536,
+    contextWindow: 1048576,
+    supportsThinking: true,
+    supportsTools: true,
+    supportsVision: true,
+  },
+  "gemini-4-argon-low": {
+    maxOutputTokens: 65536,
+    contextWindow: 1048576,
+    supportsThinking: true,
+    supportsTools: true,
+    supportsVision: true,
+  },
+
   // ── Gemini 3.8 Flash (current Antigravity/AGY live tiers) ─────────
   // Served directly at its own tier ids by the live Cloud Code upstream.
   "gemini-3.8-flash-high": {
