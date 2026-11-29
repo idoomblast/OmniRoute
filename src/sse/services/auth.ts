@@ -971,14 +971,6 @@ export { fisherYatesShuffle, getNextFromDeckSync as getNextFromDeck };
 const PROVIDER_SEARCH_PAIRS: string[][] = [
   ["nvidia", "nvidia_nim"],
   ["kimi-coding", "kimi-coding-apikey"],
-  // `agy` is its own stored provider (agy-auth import writes provider="agy") but
-  // `agy/` in a model string resolves to `antigravity` — both share the same Cloud
-  // Code backend and OAuth client. Without this pair the credential lookup only sees
-  // rows under the canonical id, so an account imported through the AGY surface had
-  // zero candidates ("No active credentials for provider: antigravity") while its
-  // models stayed advertised. Per-connection restrictions (API-key policy,
-  // forced/excluded connection ids) still apply after the pool is widened.
-  ["antigravity", "agy"],
 ];
 /**
  * Resolve provider aliases (e.g., nvidia -> nvidia_nim) for DB lookup
