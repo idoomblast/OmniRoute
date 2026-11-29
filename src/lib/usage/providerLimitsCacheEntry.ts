@@ -9,13 +9,16 @@ function isRecord(value: unknown): value is JsonRecord {
 
 export function toProviderLimitsCacheEntry(
   usage: JsonRecord,
-  source: string,
+  source: string
+): ProviderLimitsCacheEntry {
   // A fetcher that serves its last known quota (e.g. Claude during a 429 cooldown) flags it
   // `_stale` with the original read time — keep that time instead of stamping it as fresh.
-  fetchedAt = usage._stale === true && typeof usage._staleSince === "string"
-    ? usage._staleSince
-    : new Date().toISOString()
-): ProviderLimitsCacheEntry {
+  const fetchedAt =
+    usage._stale === true && typeof usage._staleSince === "string"
+      ? usage._staleSince
+      : new Date().toISOString();
+  const tierStaleSince =
+    typeof usage._tierQuotaStaleSince === "string" ? usage._tierQuotaStaleSince : undefined;
   const value = Number(usage.bankedResetCredits);
   return {
     quotas: isRecord(usage.quotas) ? usage.quotas : null,
@@ -24,6 +27,7 @@ export function toProviderLimitsCacheEntry(
     message: typeof usage.message === "string" ? usage.message : null,
     fetchedAt,
     source,
+    ...(tierStaleSince ? { tierStaleSince } : {}),
     bankedResetCredits: Number.isFinite(value) ? value : undefined,
   };
 }

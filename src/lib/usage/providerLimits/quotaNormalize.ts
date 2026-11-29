@@ -1,4 +1,5 @@
 import {
+  isAntigravityQuotaVisibleNonChatModelId,
   isUserCallableAntigravityModelId,
   toClientAntigravityModelId,
 } from "@omniroute/open-sse/config/antigravityModelAliases.ts";
@@ -24,7 +25,17 @@ export function isUsageQuotaKeyAllowed(provider: string, quotaKey: string): bool
   ) {
     return false;
   }
-  if (provider === "antigravity") return isUserCallableAntigravityModelId(quotaKey);
+  // Quota visibility is BROADER than chat-callable: the usage service also emits the
+  // weekly group buckets (`<family>_weekly` from the quota summary) and image models
+  // that expose their own quota. Those are legitimate rows. Unknown junk keys are still
+  // dropped — the predicate deliberately does not fall back to "any discoverable id".
+  if (provider === "antigravity") {
+    return (
+      /_weekly$/.test(quotaKey) ||
+      isUserCallableAntigravityModelId(quotaKey) ||
+      isAntigravityQuotaVisibleNonChatModelId(quotaKey)
+    );
+  }
   if (provider === "agy") return isDiscoverableAgyModelId(quotaKey);
   return true;
 }
@@ -77,8 +88,17 @@ export function normalizeUsageQuotasForProvider(
 
 export function sanitizeUsageQuotasForProvider(provider: string, usage: JsonRecord): JsonRecord {
   if (provider !== "antigravity" && provider !== "agy") return usage;
-  if (!isRecord(usage.quotas)) return usage;
 
-  const sanitizedQuotas = normalizeUsageQuotasForProvider(provider, usage.quotas);
-  return sanitizedQuotas === usage.quotas ? usage : { ...usage, quotas: sanitizedQuotas };
+  let sanitized = usage;
+  if (isRecord(usage.quotas)) {
+    const quotas = normalizeUsageQuotasForProvider(provider, usage.quotas);
+    if (quotas !== usage.quotas) sanitized = { ...sanitized, quotas };
+  }
+  // `modelQuotas` (per-model windows) is a second quota map on the same response;
+  // leaving it raw lets a disabled bucket survive the boundary.
+  if (isRecord(usage.modelQuotas)) {
+    const modelQuotas = normalizeUsageQuotasForProvider(provider, usage.modelQuotas);
+    if (modelQuotas !== usage.modelQuotas) sanitized = { ...sanitized, modelQuotas };
+  }
+  return sanitized;
 }

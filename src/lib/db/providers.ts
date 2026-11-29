@@ -228,11 +228,22 @@ export function getProviderConnectionsCount(filter: JsonRecord = {}): number {
   return row.cnt;
 }
 
+/**
+ * Cheap existence probe for read paths that must not pay credential decryption:
+ * a cached Provider Limits entry whose connection was deleted has to be dropped,
+ * but resolving the provider is unnecessary just to answer "is this row alive?".
+ */
+export async function providerConnectionExists(id: string): Promise<boolean> {
+  const db = getDbInstance() as unknown as DbLike;
+  const row = db.prepare("SELECT 1 AS present FROM provider_connections WHERE id = ?").get(id) as
+    { present: number } | undefined;
+  return Boolean(row);
+}
+
 export async function getProviderConnectionById(id: string) {
   const db = getDbInstance() as unknown as DbLike;
   const row = db.prepare("SELECT * FROM provider_connections WHERE id = ?").get(id);
   if (!row) return null;
-
   const camelRow = rowToCamel(row);
   return decryptConnectionFields(
     withNullableRateLimitOverrides(

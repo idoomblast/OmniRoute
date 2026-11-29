@@ -219,3 +219,13 @@ export function isUserVisibleAntigravityQuotaModelId(modelId: string): boolean {
     isDiscoverableAntigravityModelId(id) || ANTIGRAVITY_QUOTA_VISIBLE_NON_CHAT_MODEL_IDS.has(id)
   );
 }
+
+/**
+ * Return whether the id is a quota-bearing NON-CHAT surface (image models). The quota
+ * sanitizer keeps these rows but must not fall back to `isDiscoverable...`, which accepts
+ * any unknown chat-looking id: that would let arbitrary junk keys through the boundary.
+ */
+export function isAntigravityQuotaVisibleNonChatModelId(modelId: string): boolean {
+  if (typeof modelId !== "string") return false;
+  return ANTIGRAVITY_QUOTA_VISIBLE_NON_CHAT_MODEL_IDS.has(modelId.trim());
+}

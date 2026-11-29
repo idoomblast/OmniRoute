@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getAggregatedSnapshots } from "@/lib/db/quotaSnapshots";
+import { isDisabledAntigravityModelId } from "@omniroute/open-sse/config/antigravityThinkingLevels.ts";
 import type { ProviderUtilizationResponse, UtilizationTimeRange } from "@/shared/types/utilization";
 import { BUCKET_SIZES } from "@/shared/types/utilization";
 
@@ -51,7 +52,16 @@ export async function GET(request: Request) {
       since,
       bucketMinutes,
       aggregateBy,
-    });
+    }).filter(
+      // Historical `*-disabled` snapshots describe tiers the account is not entitled to
+      // (0% forever). They are kept on disk, but must not paint an extra exhausted point
+      // on the analytics chart for the two surfaces that share the Cloud Code catalog.
+      (point) =>
+        !(
+          (point.provider === "antigravity" || point.provider === "agy") &&
+          isDisabledAntigravityModelId(point.windowKey)
+        )
+    );
 
     const providers = Array.from(new Set(data.map((d) => d.provider)));
 

@@ -45,13 +45,18 @@ const DISABLED_TIERS = [
   "gemini-4-argon-disabled",
 ];
 
-function cacheEntry(keys: string[]) {
+function cacheEntry(keys: string[], modelQuotaKeys: string[] = []) {
   const quotas: Record<string, unknown> = {};
   for (const key of keys) {
     quotas[key] = { remainingFraction: 1, quotaSource: "retrieveUserQuota" };
   }
+  const modelQuotas: Record<string, unknown> = {};
+  for (const key of modelQuotaKeys) {
+    modelQuotas[key] = { used: 1, limit: 10 };
+  }
   return {
     quotas,
+    ...(modelQuotaKeys.length > 0 ? { modelQuotas } : {}),
     plan: "Pro",
     message: null,
     fetchedAt: new Date(0).toISOString(),
@@ -145,4 +150,72 @@ for (const provider of ["antigravity", "agy"] as const) {
 
     assert.deepEqual(map[connection.id]?.quotas ?? {}, {});
   });
+
+  test(`${provider}: modelQuotas is sanitized on every retained read too`, async () => {
+    const connection = await seedConnection(provider);
+    providerLimitsDb.setProviderLimitsCache(
+      connection.id,
+      cacheEntry(VALID_TIERS, [...VALID_TIERS, ...DISABLED_TIERS]) as never
+    );
+    installFailingUpstream();
+
+    const stale = await providerLimits.fetchAndPersistProviderLimits(connection.id, "manual", {
+      allowRotatingRefresh: false,
+    });
+    assert.deepEqual(
+      Object.keys((stale.usage.modelQuotas as object) ?? {}).sort(),
+      [...VALID_TIERS].sort(),
+      "stale response must filter modelQuotas"
+    );
+
+    const bulk = await providerLimits.syncAllProviderLimits({ source: "manual" });
+    assert.deepEqual(
+      Object.keys(bulk.caches[connection.id]?.modelQuotas ?? {}).sort(),
+      [...VALID_TIERS].sort(),
+      "bulk fallback must filter modelQuotas"
+    );
+
+    const map = await providerLimits.getSanitizedCachedProviderLimitsMap();
+    assert.deepEqual(
+      Object.keys(map[connection.id]?.modelQuotas ?? {}).sort(),
+      [...VALID_TIERS].sort(),
+      "cached map must filter modelQuotas"
+    );
+  });
 }
+
+test("a cached entry whose connection was deleted is not served", async () => {
+  const connection = await seedConnection("antigravity");
+  providerLimitsDb.setProviderLimitsCache(
+    connection.id,
+    cacheEntry(VALID_TIERS, VALID_TIERS) as never
+  );
+  await providersDb.deleteProviderConnection(connection.id);
+
+  const map = await providerLimits.getSanitizedCachedProviderLimitsMap();
+
+  assert.equal(map[connection.id], undefined, "orphan cache rows must be dropped");
+});
+
+test("antigravity keeps weekly and image quota rows on the stale projection", async () => {
+  const connection = await seedConnection("antigravity");
+  // The usage service emits these two keys itself: the weekly group bucket and an image
+  // model that exposes its own quota. Applying the chat-callable allowlist to them used
+  // to erase legitimate rows from a stale response.
+  const legitimate = ["gemini_weekly", "gemini-3.1-flash-image", "gemini-4-neon-high"];
+  providerLimitsDb.setProviderLimitsCache(
+    connection.id,
+    cacheEntry([...legitimate, "gemini-4-carbon-disabled"]) as never
+  );
+  installFailingUpstream();
+
+  const stale = await providerLimits.fetchAndPersistProviderLimits(connection.id, "manual", {
+    allowRotatingRefresh: false,
+  });
+
+  assert.deepEqual(
+    Object.keys(stale.usage.quotas as object).sort(),
+    [...legitimate].sort(),
+    "legitimate non-chat/group quota keys must survive"
+  );
+});

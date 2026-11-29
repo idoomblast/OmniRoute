@@ -642,10 +642,11 @@ export async function getAntigravityUsage(
       fetchAntigravityAvailableModelsCached(accessToken, projectId, clientProfile, options),
       fetchAntigravityUserQuotaCached(accessToken, projectId, clientProfile, options),
       fetchAndParseAntigravityWeeklyQuotas(accessToken, projectId, clientProfile, options), // #4017
-      // The cli identity exposes quota buckets the ide identity never reports
-      // (the four Gemini 4 Hydrogen tier ids). Fetch it alongside the primary
-      // profile — best-effort: a cli failure must never break usage for the
-      // account's ide-visible models.
+      // The cli identity exposes quota buckets the ide identity never reports (the
+      // Gemini 4 tier ids). Fetch it alongside the primary profile — best-effort: a cli
+      // failure must never break usage for the account's ide-visible models. The failure
+      // is reported to the caller so Provider Limits can keep the last-known-good tiers
+      // instead of persisting an IDE-only reading that looks authoritative.
       clientProfile === "cli"
         ? Promise.resolve(null)
         : fetchAntigravityUserQuotaCached(accessToken, projectId, "cli", options).catch(() => null),
@@ -666,6 +667,10 @@ export async function getAntigravityUsage(
       }
     }
     mergeAntigravityUserQuotaBuckets(userQuotaEntries, cliUserQuotaData);
+    // The ide identity never reports the tier buckets; an empty supplement means either
+    // "cli said none" (authoritative) or "cli fetch failed" (degraded). Distinguish them
+    // so a transient cli outage cannot wipe the last-known-good tier readings.
+    const cliQuotaSupplementFailed = clientProfile !== "cli" && cliUserQuotaData === null;
     const quotas: Record<string, UsageQuota> = {};
 
     // Parse per-model quota info from fetchAvailableModels response.
@@ -766,6 +771,7 @@ export async function getAntigravityUsage(
 
     return {
       plan: getAntigravityPlanLabel(subscriptionInfo, providerSpecificData),
+      ...(cliQuotaSupplementFailed ? { tierQuotaSupplementFailed: true } : {}),
       quotas: {
         ...quotas,
         ...weeklyQuotas,

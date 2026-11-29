@@ -520,10 +520,10 @@ export async function fetchAntigravityDiscoveryModelsCached(
     }
 
     // Gemini 4 tier ids (the exact per-family rungs in the tier table) are advertised
-    // only by the cli catalog: the ide catalog lists 17 models and contains none of
-    // them. If the connection runs ide, supplement the authoritative catalog with
-    // EXACTLY those entitled tier ids — never the rest of the cli catalog, which would
-    // publish unrelated cli-only models the non-tier path deliberately keeps on ide.
+    // only by the cli catalog: the ide catalog contains none of them. If the connection
+    // runs ide, supplement the authoritative catalog with EXACTLY those entitled tier
+    // ids — never the rest of the cli catalog, which would publish unrelated cli-only
+    // models the non-tier path deliberately keeps on ide.
     if (profile === "cli") {
       return { models: primary.models, ok: true };
     }
@@ -541,8 +541,8 @@ export async function fetchAntigravityDiscoveryModelsCached(
     // A cli outage says nothing about the tier ids: the account still has them, we
     // just could not see them this sweep. Reporting `degraded` lets the caller keep
     // the tiers it already has instead of persisting an ide-only union that deletes
-    // all four. A successful but empty cli catalog is authoritative and NOT degraded —
-    // that would be a real entitlement change.
+    // every tier row. A successful but empty cli catalog is authoritative and NOT
+    // degraded — that would be a real entitlement change.
     return { models: merged, ok: true, degraded: !cli.ok };
   })().finally(() => {
     antigravityDiscoveryInflight.delete(cacheKey);

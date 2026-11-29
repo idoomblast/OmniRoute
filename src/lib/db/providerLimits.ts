@@ -25,6 +25,10 @@ export interface ProviderLimitsCacheEntry {
   message: string | null;
   fetchedAt: string;
   source?: string | null;
+  // When a provider reads its sibling-tier buckets from a supplementary surface (cli
+  // quota for antigravity/agy) and that supplement fails, the merged tier rows keep
+  // their original read time here instead of claiming to be part of this refresh.
+  tierStaleSince?: string;
   bankedResetCredits?: number;
 }
 
@@ -61,6 +65,9 @@ function normalizeCacheEntry(value: unknown): ProviderLimitsCacheEntry | null {
     message: typeof record.message === "string" ? record.message : null,
     fetchedAt,
     source: typeof record.source === "string" ? record.source : null,
+    ...(typeof record.tierStaleSince === "string" && record.tierStaleSince.trim()
+      ? { tierStaleSince: record.tierStaleSince }
+      : {}),
     ...(Number.isFinite(bankedResetCredits) ? { bankedResetCredits } : {}),
   };
 }

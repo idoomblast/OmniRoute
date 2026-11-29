@@ -1,4 +1,5 @@
 import { getModelsByProviderId } from "@omniroute/open-sse/config/providerModels.ts";
+import { isDisabledAntigravityModelId } from "@omniroute/open-sse/config/antigravityThinkingLevels.ts";
 import { safePercentage } from "@/shared/utils/formatting";
 
 const GLM_QUOTA_ORDER: Record<string, number> = { session: 0, weekly: 1, mcp_monthly: 2 };
@@ -119,6 +120,9 @@ function buildCreditsQuota(
 }
 
 function parseAntigravityQuota(modelKey: string, quota: any) {
+  // Provider-side sanitization already drops these, but the parser must not trust its
+  // input: a raw cache or a future caller must never render a phantom `*-disabled` row.
+  if (isDisabledAntigravityModelId(modelKey)) return null;
   if (modelKey === "credits") {
     const remaining = Number(quota?.remaining ?? 0);
     return buildCreditsQuota("credits", remaining, remaining > 50 ? 100 : remaining > 10 ? 60 : 20);

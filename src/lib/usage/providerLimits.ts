@@ -16,6 +16,8 @@ import { setQuotaCache } from "@/domain/quotaCache";
 import { buildClaudeExtraUsageConnectionUpdate } from "@/lib/providers/claudeExtraUsage";
 import { clearRecoveredProviderState } from "@/sse/services/auth";
 import { getMachineId } from "@/shared/utils/machine";
+import { providerConnectionExists } from "@/lib/db/providers";
+import { isAntigravityGemini4TierModel } from "@omniroute/open-sse/config/antigravityThinkingLevels.ts";
 import { USAGE_SUPPORTED_PROVIDERS } from "@/shared/constants/providers";
 import { getExecutor } from "@omniroute/open-sse/executors/index.ts";
 import { getUsageForProvider } from "@omniroute/open-sse/services/usage.ts";
@@ -164,11 +166,25 @@ function sanitizeProviderLimitsCacheForConnection(
   connection: ProviderConnectionLike | null | undefined,
   entry: ProviderLimitsCacheEntry | null
 ): ProviderLimitsCacheEntry | null {
-  if (!connection || !entry || !entry.quotas) return entry;
+  if (!connection || !entry) return entry;
   if (connection.provider !== "antigravity" && connection.provider !== "agy") return entry;
 
-  const sanitizedQuotas = normalizeUsageQuotasForProvider(connection.provider, entry.quotas);
-  return sanitizedQuotas === entry.quotas ? entry : { ...entry, quotas: sanitizedQuotas };
+  // Both quota maps on the retained entry are exposed by the response, so both must be
+  // filtered: `modelQuotas` (per-model windows) is a separate map that used to leak
+  // `*-disabled` ids straight past this boundary.
+  const quotas = entry.quotas
+    ? normalizeUsageQuotasForProvider(connection.provider, entry.quotas)
+    : entry.quotas;
+  const modelQuotas = entry.modelQuotas
+    ? normalizeUsageQuotasForProvider(connection.provider, entry.modelQuotas)
+    : entry.modelQuotas;
+
+  if (quotas === entry.quotas && modelQuotas === entry.modelQuotas) return entry;
+  return {
+    ...entry,
+    quotas,
+    ...(modelQuotas ? { modelQuotas } : {}),
+  };
 }
 
 function shouldRefreshProviderLimitsCache(
@@ -682,10 +698,10 @@ export async function getSanitizedCachedProviderLimitsMap(): Promise<
   // entry is returned untouched (see sanitizeProviderLimitsCacheForConnection). The
   // dashboard polls this on an auto-refresh interval, so avoid the unconditional
   // `SELECT * FROM provider_connections` + per-row credential decryption that the
-  // previous implementation paid on every poll: skip the scan entirely when nothing is
-  // cached, and otherwise fetch ONLY the Antigravity/agy connections. For any other
-  // provider, byId.get(id) is undefined and the entry is returned verbatim — identical
-  // output to scanning every active connection, but without decrypting unrelated keys.
+  // previous implementation paid on every poll: fetch ONLY the Antigravity/agy rows
+  // (no `isActive` filter, so a deactivated account is still sanitized), and probe the
+  // remaining ids with an indexed existence check that decrypts nothing. Entries whose
+  // connection was deleted are dropped instead of being served as phantom accounts.
   // (LEDGER-2 / #3821-review)
   const connectionIds = Object.keys(caches);
   if (connectionIds.length === 0) return {};
@@ -698,16 +714,20 @@ export async function getSanitizedCachedProviderLimitsMap(): Promise<
       provider: "agy",
     })) as unknown as ProviderConnectionLike[]),
   ];
-  if (sanitizableConnections.length === 0) {
-    // No connection can change the cache → return the raw entries unchanged.
-    return { ...caches };
-  }
 
   const byId = new Map(sanitizableConnections.map((conn) => [conn.id, conn]));
   const sanitized: Record<string, ProviderLimitsCacheEntry> = {};
   for (const [connectionId, entry] of Object.entries(caches)) {
-    sanitized[connectionId] =
-      sanitizeProviderLimitsCacheForConnection(byId.get(connectionId), entry) || entry;
+    const connection = byId.get(connectionId);
+    if (!connection) {
+      // A cached entry for another provider is returned verbatim (same output as the old
+      // full scan), but a leftover entry whose connection was deleted must not be served:
+      // nothing can sanitize it, and the dashboard would render a phantom account.
+      if (!(await providerConnectionExists(connectionId))) continue;
+      sanitized[connectionId] = entry;
+      continue;
+    }
+    sanitized[connectionId] = sanitizeProviderLimitsCacheForConnection(connection, entry) || entry;
   }
   return sanitized;
 }
@@ -870,6 +890,32 @@ async function fetchLiveProviderLimitsWithOptions(
     result = await fetchUsageWithContext(null);
   }
 
+  // A cli-only quota outage must not wipe the sibling-tier readings: the ide identity
+  // never reports Neon/Carbon/Argon buckets, so an "empty" merge here means "the cli
+  // supplement failed", not "the account lost those tiers". Keep the last-known-good
+  // tier rows and record when they were read; a healthy refresh — which either returns
+  // the tiers or authoritatively returns none — replaces them.
+  if (
+    (connection.provider === "antigravity" || connection.provider === "agy") &&
+    result.usage.tierQuotaSupplementFailed === true
+  ) {
+    const previous = getProviderLimitsCache(connectionId);
+    if (previous?.quotas) {
+      const currentQuotas = isRecord(result.usage.quotas) ? result.usage.quotas : {};
+      const retained: JsonRecord = {};
+      for (const [key, value] of Object.entries(previous.quotas)) {
+        if (isAntigravityGemini4TierModel(key) && !(key in currentQuotas)) retained[key] = value;
+      }
+      if (Object.keys(retained).length > 0) {
+        result.usage = {
+          ...result.usage,
+          quotas: { ...currentQuotas, ...retained },
+          _tierQuotaStaleSince: previous.fetchedAt,
+        };
+      }
+    }
+  }
+
   setQuotaCacheFromUsage(connectionId, connection.provider, result.usage);
   connection = await syncExpiredStatusIfNeeded(connection, result.usage);
   connection = await syncClaudeExtraUsageStateIfNeeded(connection, result.usage);
@@ -934,7 +980,7 @@ export async function fetchAndPersistProviderLimits(
         // before serving it: a stale response must never resurrect `*-disabled`
         // buckets (or any other unentitled id) that the fresh path just dropped.
         quotas: sanitizedPrevious?.quotas ?? previous.quotas,
-        modelQuotas: previous.modelQuotas,
+        modelQuotas: sanitizedPrevious?.modelQuotas ?? previous.modelQuotas,
         plan: previous.plan ?? usage.plan ?? null,
         bankedResetCredits,
         message: null,
