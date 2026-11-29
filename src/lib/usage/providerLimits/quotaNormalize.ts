@@ -2,6 +2,7 @@ import {
   isUserCallableAntigravityModelId,
   toClientAntigravityModelId,
 } from "@omniroute/open-sse/config/antigravityModelAliases.ts";
+import { isDisabledAntigravityModelId } from "@omniroute/open-sse/config/antigravityThinkingLevels.ts";
 import { isDiscoverableAgyModelId } from "@omniroute/open-sse/config/agyModels.ts";
 
 type JsonRecord = Record<string, unknown>;
@@ -12,6 +13,17 @@ export function isRecord(value: unknown): value is JsonRecord {
 
 export function isUsageQuotaKeyAllowed(provider: string, quotaKey: string): boolean {
   if (quotaKey === "credits" || quotaKey === "models") return true;
+  // `gemini-4-*-disabled` buckets are advertised by the cli catalog for accounts that
+  // are NOT entitled to those tiers (no quota, 404 on generation). The permissive AGY
+  // discovery predicate accepts them, so this boundary — which both the live response
+  // and the cached read pass through — is where they must be dropped, for BOTH
+  // surfaces that share the Cloud Code catalog.
+  if (
+    (provider === "antigravity" || provider === "agy") &&
+    isDisabledAntigravityModelId(quotaKey)
+  ) {
+    return false;
+  }
   if (provider === "antigravity") return isUserCallableAntigravityModelId(quotaKey);
   if (provider === "agy") return isDiscoverableAgyModelId(quotaKey);
   return true;

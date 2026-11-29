@@ -257,7 +257,15 @@ test("transformRequest keeps a sibling tier id and strips the derived level", as
     {
       request: {
         contents: [{ role: "user", parts: [{ text: "Hello" }] }],
-        generationConfig: { thinkingConfig: { thinkingBudget: 24576, includeThoughts: true } },
+        generationConfig: {
+          // Supply BOTH derived fields so the fixture proves each one is stripped:
+          // Argon rejects a contradicting level outright (400 THINKING_LEVEL_XHIGH).
+          thinkingConfig: {
+            thinkingLevel: "xhigh",
+            thinkingBudget: 24576,
+            includeThoughts: true,
+          },
+        },
       },
     },
     true,
@@ -307,23 +315,36 @@ test("quota buckets for the sibling families stay visible on both surfaces", asy
   // tier missing from ANTIGRAVITY_PUBLIC_MODELS would silently lose its quota row.
   const { isUsageQuotaKeyAllowed, normalizeUsageQuotaKey, sanitizeUsageQuotasForProvider } =
     await import("../../src/lib/usage/providerLimits/quotaNormalize.ts");
+  const { AGY_PUBLIC_MODELS } = await import("../../open-sse/config/agyModels.ts");
 
+  const agyPublicIds = new Set(AGY_PUBLIC_MODELS.map((model) => model.id));
   for (const modelId of FAMILY_TIER_IDS) {
     assert.equal(isUsageQuotaKeyAllowed("antigravity", modelId), true, modelId);
     assert.equal(isUsageQuotaKeyAllowed("agy", modelId), true, modelId);
     assert.equal(normalizeUsageQuotaKey("antigravity", modelId), modelId, modelId);
+    assert.equal(normalizeUsageQuotaKey("agy", modelId), modelId, modelId);
+    // Advertised on the CLI surface too — that catalog is what `agy/` routes on.
+    assert.equal(agyPublicIds.has(modelId), true, `${modelId} missing from AGY_PUBLIC_MODELS`);
   }
 
-  const sanitized = sanitizeUsageQuotasForProvider("antigravity", {
-    quotas: {
-      "gemini-4-neon-high": { remaining: 0.9, quotaSource: "retrieveUserQuota" },
-      "gemini-4-carbon-low": { remaining: 0.9, quotaSource: "retrieveUserQuota" },
-      // An unentitled account's disabled bucket must not surface a quota row.
-      "gemini-4-carbon-disabled": { remaining: 0, quotaSource: "retrieveUserQuota" },
-    },
-  });
-  assert.deepEqual(Object.keys(sanitized.quotas as Record<string, unknown>).sort(), [
-    "gemini-4-carbon-low",
-    "gemini-4-neon-high",
-  ]);
+  // A disabled bucket must not survive normalization on EITHER surface: the AGY
+  // admission predicate is deliberately permissive about newly launched models, so
+  // this boundary is the only place that rejects unentitled buckets for both.
+  for (const provider of ["antigravity", "agy"]) {
+    const sanitized = sanitizeUsageQuotasForProvider(provider, {
+      quotas: {
+        "gemini-4-neon-high": { remaining: 0.9, quotaSource: "retrieveUserQuota" },
+        "gemini-4-carbon-low": { remaining: 0.9, quotaSource: "retrieveUserQuota" },
+        // An unentitled account's disabled bucket must not surface a quota row.
+        "gemini-4-carbon-disabled": { remaining: 0, quotaSource: "retrieveUserQuota" },
+        "gemini-4-neon-disabled": { remaining: 0, quotaSource: "fetchAvailableModels" },
+      },
+    });
+    assert.deepEqual(
+      Object.keys(sanitized.quotas as Record<string, unknown>).sort(),
+      ["gemini-4-carbon-low", "gemini-4-neon-high"],
+      provider
+    );
+    assert.equal(normalizeUsageQuotaKey(provider, "gemini-4-argon-disabled"), null, provider);
+  }
 });

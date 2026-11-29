@@ -20,6 +20,7 @@ import {
   isUserVisibleAntigravityQuotaModelId,
   toClientAntigravityQuotaModelId,
 } from "../../config/antigravityModelAliases.ts";
+import { isDisabledAntigravityModelId } from "../../config/antigravityThinkingLevels.ts";
 import { isDiscoverableAgyModelId } from "../../config/agyModels.ts";
 import { getDbInstance } from "@/lib/db/core";
 import {
@@ -677,6 +678,9 @@ export async function getAntigravityUsage(
       if (
         !modelKey ||
         info.isInternal === true ||
+        // `*-disabled` buckets belong to unentitled accounts: no quota, 404 on
+        // generation. They must never become a Provider Limits row.
+        isDisabledAntigravityModelId(modelKey) ||
         !(provider === "agy"
           ? isDiscoverableAgyModelId(modelKey)
           : isUserVisibleAntigravityQuotaModelId(modelKey)) ||
@@ -734,6 +738,7 @@ export async function getAntigravityUsage(
     for (const [modelKey, bucket] of userQuotaEntries) {
       if (
         quotas[modelKey] ||
+        isDisabledAntigravityModelId(modelKey) ||
         !(provider === "agy"
           ? isDiscoverableAgyModelId(modelKey)
           : isUserVisibleAntigravityQuotaModelId(modelKey))
