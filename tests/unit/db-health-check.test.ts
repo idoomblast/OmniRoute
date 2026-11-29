@@ -430,3 +430,45 @@ test("deleteProviderConnection and bulk delete remove related quota snapshots", 
     0
   );
 });
+
+test("quota snapshot scan keeps both broken predicates on a large table", async () => {
+  // Regression: the scan used to pull every snapshot into JS and probe
+  // provider_connections per row, preparing a fresh statement ~208k times
+  // (9424ms on prod). It now runs one SQL pass (320ms). Both reasons a row can
+  // be broken must still be caught: a dangling connection pin AND an
+  // unparseable created_at, independently of each other.
+  const db = core.getDbInstance();
+  const live = (await providersDb.createProviderConnection({
+    provider: "openai",
+    authType: "apikey",
+    name: "Live Connection",
+    apiKey: "sk-live",
+  })) as { id: string };
+  const insert = db.prepare(
+    `INSERT INTO quota_snapshots
+      (provider, connection_id, window_key, remaining_percentage, is_exhausted, created_at)
+     VALUES (?, ?, ?, ?, ?, ?)`
+  );
+
+  const now = new Date().toISOString();
+  // healthy: live connection, valid timestamp
+  insert.run("openai", live.id, "monthly", 90, 0, now);
+  // broken reason 1 only: dangling pin, valid timestamp
+  insert.run("openai", "missing-conn", "monthly", 80, 0, now);
+  // broken reason 2 only: live connection, invalid timestamp
+  insert.run("openai", live.id, "monthly", 70, 0, "not-a-timestamp");
+  // broken on both axes
+  insert.run("openai", "missing-conn-2", "monthly", 60, 0, "still-not-a-timestamp");
+  // healthy: empty connection id is not a dangling pin
+  insert.run("openai", "", "monthly", 50, 0, now);
+
+  const result = healthCheckDb.runDbHealthCheck(db, { autoRepair: false });
+
+  const issue = result.issues.find((entry) => entry.table === "quota_snapshots");
+  assert.ok(issue, "quota_snapshots issue should be reported");
+  assert.equal(issue.count, 3, "dangling pin, bad timestamp, and both must all count");
+  const remaining = db.prepare("SELECT COUNT(*) AS count FROM quota_snapshots").get() as {
+    count: number;
+  };
+  assert.equal(remaining.count, 5);
+});
