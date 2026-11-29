@@ -56,11 +56,15 @@ export async function GET(request: Request) {
       // Historical `*-disabled` snapshots describe tiers the account is not entitled to
       // (0% forever). They are kept on disk, but must not paint an extra exhausted point
       // on the analytics chart for the two surfaces that share the Cloud Code catalog.
-      (point) =>
-        !(
-          (point.provider === "antigravity" || point.provider === "agy") &&
+      // `aggregateBy=connection` prefixes the provider as `<provider>:<connectionId>`, so
+      // compare the base half only.
+      (point) => {
+        const baseProvider = String(point.provider).split(":")[0];
+        return !(
+          (baseProvider === "antigravity" || baseProvider === "agy") &&
           isDisabledAntigravityModelId(point.windowKey)
-        )
+        );
+      }
     );
 
     const providers = Array.from(new Set(data.map((d) => d.provider)));

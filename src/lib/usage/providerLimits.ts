@@ -686,6 +686,11 @@ async function setLastProviderLimitsAutoSyncTime(timestamp: string): Promise<voi
   await updateSettings({ [PROVIDER_LIMITS_AUTO_SYNC_SETTING_KEY]: timestamp });
 }
 
+/**
+ * @deprecated Raw cache read: it returns orphan entries and unfiltered `*-disabled`
+ * quota rows. Request handlers must use `getSanitizedCachedProviderLimitsMap()`, which
+ * filters both maps and drops entries whose connection no longer exists.
+ */
 export function getCachedProviderLimitsMap(): Record<string, ProviderLimitsCacheEntry> {
   return getAllProviderLimitsCache();
 }
@@ -910,7 +915,7 @@ async function fetchLiveProviderLimitsWithOptions(
         result.usage = {
           ...result.usage,
           quotas: { ...currentQuotas, ...retained },
-          _tierQuotaStaleSince: previous.fetchedAt,
+          _tierQuotaStaleSince: previous.tierStaleSince ?? previous.fetchedAt,
         };
       }
     }

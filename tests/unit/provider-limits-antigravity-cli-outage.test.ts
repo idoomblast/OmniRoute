@@ -132,6 +132,29 @@ for (const provider of ["antigravity", "agy"] as const) {
     assert.equal(result.cache.tierStaleSince, PREVIOUS_READ_AT);
   });
 
+  test(`${provider}: consecutive cli outages keep the ORIGINAL retained read time`, async () => {
+    const connection = await seedConnection(provider);
+    seedTierCache(connection.id);
+    installFetch({ cliQuotaFails: true });
+
+    const first = await providerLimits.fetchAndPersistProviderLimits(connection.id, "manual", {
+      allowRotatingRefresh: false,
+    });
+    assert.equal(first.cache.tierStaleSince, PREVIOUS_READ_AT);
+
+    // A second outage before cli recovers must not advance the marker to the first
+    // outage's fetch time; the tiers still date back to PREVIOUS_READ_AT.
+    const second = await providerLimits.fetchAndPersistProviderLimits(connection.id, "manual", {
+      allowRotatingRefresh: false,
+    });
+    assert.equal(second.cache.tierStaleSince, PREVIOUS_READ_AT);
+
+    const quotaKeys = Object.keys((second.usage.quotas as object) ?? {});
+    for (const tier of TIER_KEYS) {
+      assert.ok(quotaKeys.includes(tier), `${tier} must still be retained`);
+    }
+  });
+
   test(`${provider}: a successful empty cli reading clears the retained tiers`, async () => {
     const connection = await seedConnection(provider);
     seedTierCache(connection.id);
