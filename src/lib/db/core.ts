@@ -961,10 +961,18 @@ function startDbHealthCheckScheduler(db: SqliteDatabase) {
   dbHealthCheckTimer.unref?.();
 }
 
-export function runManagedDbHealthCheck(options?: { autoRepair?: boolean }) {
+export function runManagedDbHealthCheck(options?: {
+  autoRepair?: boolean;
+  skipIntegrityCheck?: boolean;
+}) {
   const db = getDbInstance();
   return runDbHealthCheck(db, {
     autoRepair: options?.autoRepair === true,
+    // PRAGMA quick_check walks every page of the database. On a multi-hundred-MB
+    // production DB that blocks the event loop for seconds, so callers that run on
+    // a poll loop must opt out (or set OMNIROUTE_SKIP_DB_HEALTHCHECK=1 globally).
+    skipIntegrityCheck:
+      options?.skipIntegrityCheck === true || process.env.OMNIROUTE_SKIP_DB_HEALTHCHECK === "1",
     expectedSchemaVersion: "1",
     createBackupBeforeRepair: () => createHealthCheckBackup(db),
   });

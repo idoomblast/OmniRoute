@@ -25,11 +25,21 @@ async function resetStorage() {
   process.env.INITIAL_PASSWORD = TEST_INITIAL_PASSWORD;
 }
 
-function makeRequest(method, cookie) {
-  return new Request("http://localhost/api/db/health", {
+function makeRequest(method, cookie = null, search = "") {
+  return new Request(`http://localhost/api/db/health${search}`, {
     method,
     headers: cookie ? { cookie } : {},
   });
+}
+
+function countQuickChecks(db) {
+  let count = 0;
+  const originalPragma = db.pragma.bind(db);
+  db.pragma = (pragmaStr, options) => {
+    if (String(pragmaStr).includes("quick_check")) count += 1;
+    return originalPragma(pragmaStr, options);
+  };
+  return () => count;
 }
 
 async function dashboardCookie() {
@@ -86,6 +96,26 @@ test("GET /api/db/health diagnoses without mutating database rows", async () => 
   assert.equal(body.repairedCount, 0);
   assert.equal((db.prepare("SELECT COUNT(*) AS count FROM quota_snapshots").get() as any).count, 1);
   assert.equal((db.prepare("SELECT COUNT(*) AS count FROM domain_budgets").get() as any).count, 1);
+});
+
+test("GET /api/db/health skips the full quick_check scan on the polled path", async () => {
+  const cookie = await dashboardCookie();
+  const quickChecks = countQuickChecks(core.getDbInstance());
+
+  const response = await routeModule.GET(makeRequest("GET", cookie));
+
+  assert.equal(response.status, 200);
+  assert.equal(quickChecks(), 0);
+});
+
+test("GET /api/db/health runs quick_check when integrity=1 is requested", async () => {
+  const cookie = await dashboardCookie();
+  const quickChecks = countQuickChecks(core.getDbInstance());
+
+  const response = await routeModule.GET(makeRequest("GET", cookie, "?integrity=1"));
+
+  assert.equal(response.status, 200);
+  assert.equal(quickChecks(), 1);
 });
 
 test("POST /api/db/health repairs broken rows for authenticated callers", async () => {

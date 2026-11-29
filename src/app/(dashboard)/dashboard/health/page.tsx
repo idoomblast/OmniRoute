@@ -123,11 +123,16 @@ export default function HealthPage() {
     const interval = setInterval(() => {
       void fetchHealth();
       void fetchExtras();
-      void fetchDbHealth();
     }, 15000);
+    // DB diagnosis is heavier than the system cards — re-running it four times a
+    // minute on a large storage.sqlite queues full-table scans on the event loop.
+    const dbHealthInterval = setInterval(() => {
+      void fetchDbHealth();
+    }, 300000);
     return () => {
       clearTimeout(initialFetch);
       clearInterval(interval);
+      clearInterval(dbHealthInterval);
     };
   }, [fetchHealth, fetchExtras, fetchDbHealth]);
 
