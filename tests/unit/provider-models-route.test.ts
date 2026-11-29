@@ -946,15 +946,15 @@ test("provider models route retries Antigravity discovery endpoints before retur
     assert.equal(init.headers.Authorization, "Bearer ag-access");
     assert.match(init.headers["User-Agent"], /^antigravity\/ide\/1\.22\.2 /);
     assert.equal(init.headers["x-goog-api-client"], undefined);
-    // Use a model id that is in the current user-callable Antigravity allowlist, otherwise
-    // filterUserCallableAntigravityModels() drops it and discovery silently yields 0 models
-    // → the route falls back to local_catalog instead of returning the remote (api) list.
+    // Use model ids that are in the current user-callable Antigravity allowlist, otherwise
+    // filterUserCallableAntigravityModels() drops them and discovery silently yields 0
+    // models → the route falls back to local_catalog instead of returning the remote list.
     return Response.json({
       models: [
-        { id: "gemini-3.1-pro-high", displayName: "Gemini 3.1 Pro (High)" },
-        { id: "gemini-pro-agent", displayName: "Gemini 3.1 Pro (High)" },
-        { id: "gemini-3.7-flash-high", displayName: "Gemini 3.7 Flash High" },
-        { id: "gemini-3.7-flash-medium", displayName: "Gemini 3.7 Flash Medium" },
+        { id: "gemini-3-flash", displayName: "Gemini 3 Flash" },
+        { id: "gemini-3.5-flash-lite", displayName: "Gemini 3.5 Flash Lite" },
+        { id: "gemini-3.8-flash-high", displayName: "Gemini 3.8 Flash High" },
+        { id: "gemini-3.8-flash-medium", displayName: "Gemini 3.8 Flash Medium" },
         { id: "gemini-3.8-flash-high", displayName: "Gemini 3.8 Flash High" },
         { id: "gemini-3.6-flash-high", displayName: "upstream-3.6-high" },
         { id: "gemini-3.6-flash-medium", displayName: "upstream-3.6-medium" },
@@ -996,11 +996,11 @@ test("provider models route retries Antigravity discovery endpoints before retur
     "https://daily-cloudcode-pa.sandbox.googleapis.com/v1internal:models",
   ]);
   assert.deepEqual(body.models, [
-    // #9106: both alias ids are user-callable now, so the upstream echo survives the filter.
-    { id: "gemini-3.1-pro-high", name: "Gemini 3.1 Pro (High)" },
-    { id: "gemini-pro-agent", name: "Gemini 3.1 Pro (High)" },
-    { id: "gemini-3.7-flash-high", name: "Gemini 3.7 Flash (High)" },
-    { id: "gemini-3.7-flash-medium", name: "Gemini 3.7 Flash (Medium)" },
+    // Live ids survive the user-callable filter; retired ones (3.1 Pro, 3.7 Flash) do not.
+    { id: "gemini-3-flash", name: "Gemini 3 Flash" },
+    { id: "gemini-3.5-flash-lite", name: "Gemini 3.5 Flash Lite" },
+    { id: "gemini-3.8-flash-high", name: "Gemini 3.8 Flash (High)" },
+    { id: "gemini-3.8-flash-medium", name: "Gemini 3.8 Flash (Medium)" },
     { id: "gemini-3.8-flash-high", name: "Gemini 3.8 Flash (High)" },
   ]);
 });
@@ -1064,7 +1064,22 @@ test("provider models route falls back through all Antigravity discovery endpoin
     body.models.some((model) => model.id === "gemini-3.1-pro-high"),
     false
   );
-  assert.ok(body.models.some((model) => model.id === "gemini-pro-agent"));
+  // Gemini 3.1 Pro retired upstream (2026-11-29, HTTP 404) — the local catalog fallback
+  // must not resurrect it.
+  assert.equal(
+    body.models.some((model) => model.id === "gemini-pro-agent"),
+    false
+  );
+  assert.equal(
+    body.models.some((model) => model.id === "gemini-3.1-pro-low"),
+    false
+  );
+  assert.equal(
+    body.models.some((model) => model.id === "gemini-3.7-flash-high"),
+    false
+  );
+  assert.ok(body.models.some((model) => model.id === "gemini-3-flash"));
+  assert.ok(body.models.some((model) => model.id === "claude-opus-5-5-high"));
   assert.equal(
     body.models.some((model) => model.id === "gemini-3-pro-preview"),
     false

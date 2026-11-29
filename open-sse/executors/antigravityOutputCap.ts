@@ -9,12 +9,12 @@ import { isDiscoverableAntigravityModelId } from "../config/antigravityModelAlia
  * Agent mode regularly requests 32K–65K output tokens, which the Antigravity
  * backend rejects with HTTP 400 "Invalid Argument". 16384 was the ceiling
  * confirmed safe at the time, via successful 200 OK runs with
- * claude-sonnet-4-6 and gemini-pro-agent across both Ask and Agent modes.
+ * claude-sonnet-4-6 across both Ask and Agent modes.
  *
  * Both of those models are catalogue-known today, so neither one reaches this
  * constant anymore: they get their own declared limit via
  * `resolveAntigravityOutputCap` (65536 and 65535, respectively). The higher
- * limit holds against the live upstream. A gemini-3.7-flash-high request came
+ * limit holds against the live upstream. A Flash-tier request came
  * back with completion_tokens 16754 and finish_reason "stop", which exceeds
  * 16384 on its own and so cannot be an artifact of thinking-token accounting.
  *

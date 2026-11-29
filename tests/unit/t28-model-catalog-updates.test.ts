@@ -24,9 +24,9 @@ test("T28: antigravity static catalog exposes only callable Gemini tier IDs", ()
   const staticIds = (getStaticModelsForProvider("antigravity") || []).map((m) => m.id);
 
   assert.ok(!staticIds.includes("gemini-3-pro-preview"));
-  assert.ok(staticIds.includes("gemini-3.7-flash-high"));
-  assert.ok(staticIds.includes("gemini-3.7-flash-medium"));
-  assert.ok(staticIds.includes("gemini-3.7-flash-low"));
+  assert.ok(staticIds.includes("gemini-3.8-flash-high"));
+  assert.ok(staticIds.includes("gemini-3.8-flash-medium"));
+  assert.ok(staticIds.includes("gemini-3.8-flash-low"));
   assert.ok(!staticIds.includes("gemini-3.6-flash-high"));
   assert.ok(!staticIds.includes("gemini-3.6-flash-medium"));
   assert.ok(!staticIds.includes("gemini-3.6-flash-low"));
@@ -36,9 +36,15 @@ test("T28: antigravity static catalog exposes only callable Gemini tier IDs", ()
   assert.ok(!staticIds.includes("gemini-3-flash-agent"));
   assert.ok(!staticIds.includes("gemini-3.5-flash-medium"));
   assert.ok(!staticIds.includes("gemini-3.5-flash-high"));
-  assert.ok(staticIds.includes("gemini-3.1-pro-low"));
+  // Gemini 3.1 Pro and Gemini 3.7 Flash retired upstream on 2026-11-29 (HTTP 404), so
+  // the static catalog must not advertise any id from either line.
+  assert.ok(!staticIds.includes("gemini-3.1-pro-low"));
   assert.ok(!staticIds.includes("gemini-3.1-pro-high"));
-  assert.ok(staticIds.includes("gemini-pro-agent"));
+  assert.ok(!staticIds.includes("gemini-pro-agent"));
+  assert.ok(!staticIds.includes("gemini-3.7-flash-high"));
+  assert.ok(!staticIds.includes("gemini-3.7-flash-medium"));
+  assert.ok(!staticIds.includes("gemini-3.7-flash-low"));
+  assert.ok(!staticIds.includes("gemini-3.7-flash-tiered"));
   // Legacy aliases that were never client-visible stay absent.
   assert.ok(!staticIds.includes("gemini-3-pro-high"));
   assert.ok(!staticIds.includes("gemini-3-flash-preview"));
@@ -47,29 +53,21 @@ test("T28: antigravity static catalog exposes only callable Gemini tier IDs", ()
   assert.ok(!staticIds.includes("gemini-claude-opus-4-5-thinking"));
 });
 
-test("T28: agy free-model metadata labels upstream Gemini 3.6/3.7 tier IDs", () => {
+test("T28: agy free-model metadata labels upstream Gemini 3.8 tier IDs", () => {
   const flashNames = Object.fromEntries(
     FREE_MODEL_BUDGETS.filter(
       (entry) =>
         entry.provider === "agy" &&
-        [
-          "gemini-3.6-flash-low",
-          "gemini-3.6-flash-medium",
-          "gemini-3.6-flash-high",
-          "gemini-3.7-flash-low",
-          "gemini-3.7-flash-medium",
-          "gemini-3.7-flash-high",
-        ].includes(entry.modelId)
+        ["gemini-3.8-flash-low", "gemini-3.8-flash-medium", "gemini-3.8-flash-high"].includes(
+          entry.modelId
+        )
     ).map((entry) => [entry.modelId, entry.displayName])
   );
 
   assert.deepEqual(flashNames, {
-    "gemini-3.6-flash-low": "Gemini 3.6 Flash (Low)",
-    "gemini-3.6-flash-medium": "Gemini 3.6 Flash (Medium)",
-    "gemini-3.6-flash-high": "Gemini 3.6 Flash (High)",
-    "gemini-3.7-flash-low": "Gemini 3.7 Flash (Low)",
-    "gemini-3.7-flash-medium": "Gemini 3.7 Flash (Medium)",
-    "gemini-3.7-flash-high": "Gemini 3.7 Flash (High)",
+    "gemini-3.8-flash-low": "Gemini 3.8 Flash (Low)",
+    "gemini-3.8-flash-medium": "Gemini 3.8 Flash (Medium)",
+    "gemini-3.8-flash-high": "Gemini 3.8 Flash (High)",
   });
 });
 

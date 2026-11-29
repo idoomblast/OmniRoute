@@ -696,9 +696,9 @@ test("v1 models catalog exposes current Antigravity aliases without retired mode
   assert.equal(ids.has("antigravity/gemini-3.1-pro"), false);
   assert.equal(ids.has("antigravity/gemini-2.5-computer-use-preview-10-2025"), false);
   assert.equal(ids.has("antigravity/rev19-uic3-1p"), false);
-  assert.ok(ids.has("antigravity/gemini-3.7-flash-high"));
-  assert.ok(ids.has("antigravity/gemini-3.7-flash-medium"));
-  assert.ok(ids.has("antigravity/gemini-3.7-flash-low"));
+  assert.ok(ids.has("antigravity/gemini-3.8-flash-high"));
+  assert.ok(ids.has("antigravity/gemini-3.8-flash-medium"));
+  assert.ok(ids.has("antigravity/gemini-3.8-flash-low"));
   assert.equal(ids.has("antigravity/gemini-3.6-flash-high"), false);
   assert.equal(ids.has("antigravity/gemini-3.6-flash-medium"), false);
   assert.equal(ids.has("antigravity/gemini-3.6-flash-low"), false);
@@ -711,7 +711,17 @@ test("v1 models catalog exposes current Antigravity aliases without retired mode
   assert.equal(ids.has("antigravity/gemini-3.5-flash-preview"), false);
   assert.equal(ids.has("antigravity/gemini-3-flash-preview"), false);
   assert.equal(ids.has("antigravity/gemini-3.1-pro-high"), false);
-  assert.ok(ids.has("antigravity/gemini-pro-agent"));
+  // Gemini 3.1 Pro retired upstream (2026-11-29, HTTP 404) — no id from that line may
+  // reappear in the OpenAI-compatible catalog.
+  assert.equal(ids.has("antigravity/gemini-pro-agent"), false);
+  assert.equal(ids.has("antigravity/gemini-3.1-pro-low"), false);
+  assert.equal(ids.has("antigravity/gemini-3.7-flash-high"), false);
+  assert.equal(ids.has("antigravity/gemini-3.7-flash-tiered"), false);
+  // Claude 5.5 tiers land in the catalog, tier encoded in the id.
+  assert.ok(ids.has("antigravity/claude-opus-5-5-high"));
+  assert.ok(ids.has("antigravity/claude-sonnet-5-5-low"));
+  assert.ok(ids.has("antigravity/gemini-3.5-flash-lite"));
+  assert.ok(ids.has("antigravity/gemini-3-flash"));
   assert.equal(ids.has("antigravity/gemini-claude-sonnet-4-5"), false);
   assert.equal(ids.has("antigravity/gemini-claude-sonnet-4-5-thinking"), false);
   assert.equal(ids.has("antigravity/gemini-claude-opus-4-5-thinking"), false);

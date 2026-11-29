@@ -324,13 +324,9 @@ export const DEFAULT_PRICING_OAUTH = {
     },
   },
   ag: {
-    "gemini-3.1-pro-low": {
-      input: 2.0,
-      output: 12.0,
-      cached: 0.25,
-      reasoning: 18.0,
-      cache_creation: 2.0,
-    },
+    // Gemini 3.1 Pro rows (gemini-pro-agent / gemini-3.1-pro-low) were removed with the
+    // model line: both ids answer HTTP 404 from the live Cloud Code upstream
+    // (probed 2026-11-29). Only live ids keep a row so cost never bills a retired model.
     // Antigravity 2.0.4+ exposes Gemini 3.5 Flash as three public client ids
     // (see ANTIGRAVITY_PUBLIC_MODELS in open-sse/config/antigravityModelAliases.ts):
     //   gemini-3.5-flash-extra-low → "Gemini 3.5 Flash (Low)"
@@ -359,14 +355,10 @@ export const DEFAULT_PRICING_OAUTH = {
       reasoning: 4.5,
       cache_creation: 0.5,
     },
-    // `gemini-pro-agent` is the callable Antigravity id for Gemini 3.1 Pro (High).
-    "gemini-pro-agent": {
-      input: 4.0,
-      output: 18.0,
-      cached: 0.5,
-      reasoning: 27.0,
-      cache_creation: 4.0,
-    },
+    // `gemini-pro-agent` and `gemini-3.1-pro-low` were the callable Antigravity ids for
+    // Gemini 3.1 Pro; both retired upstream (HTTP 404, probed 2026-11-29), so their
+    // pricing rows are gone too.
+
     // Gemini 3.6 Flash (released 2026-07-21) - three tier variants like 3.5 Flash
     // (see ANTIGRAVITY_PUBLIC_MODELS / MODEL_SPECS which already carry the catalog
     // entries). Without these rows, getPricingForModel("ag", id) returns null and
@@ -459,27 +451,43 @@ export const DEFAULT_PRICING_OAUTH = {
       reasoning: 7.5,
       cache_creation: 1.5,
     },
-    // Gemini 3.7 Flash (live on the IDE 2.8.1 catalog) — same tier pricing as 3.6.
-    "gemini-3.7-flash-low": {
+    // Gemini 3.7 Flash rows were removed with the model line: the ids answer HTTP 404
+    // from the live Cloud Code upstream (probed 2026-11-29).
+    // Gemini 3.8 Flash — the live Antigravity generation, priced like 3.6 Flash.
+    "gemini-3.8-flash": {
       input: 1.5,
       output: 7.5,
       cached: 0.15,
       reasoning: 7.5,
       cache_creation: 1.5,
     },
-    "gemini-3.7-flash-medium": {
+    "gemini-3.8-flash-tiered": {
       input: 1.5,
       output: 7.5,
       cached: 0.15,
       reasoning: 7.5,
       cache_creation: 1.5,
     },
-    "gemini-3.7-flash-high": {
-      input: 1.5,
-      output: 7.5,
-      cached: 0.15,
-      reasoning: 7.5,
-      cache_creation: 1.5,
+    "gemini-3-flash": {
+      input: 0.75,
+      output: 4.5,
+      cached: 0.075,
+      reasoning: 4.5,
+      cache_creation: 0.75,
+    },
+    "gemini-3.5-flash-lite": {
+      input: 0.25,
+      output: 1.5,
+      cached: 0.03,
+      reasoning: 1.5,
+      cache_creation: 0.25,
+    },
+    "gemini-3.1-flash-lite": {
+      input: 0.25,
+      output: 1.5,
+      cached: 0.03,
+      reasoning: 1.5,
+      cache_creation: 0.25,
     },
     "claude-sonnet-4-6": {
       input: 3.0,
@@ -494,6 +502,52 @@ export const DEFAULT_PRICING_OAUTH = {
       cached: 0.5,
       reasoning: 37.5,
       cache_creation: 5.0,
+    },
+    // Claude 5.5 tiers on the Antigravity backend. Same family rates as the direct
+    // Anthropic rows: Opus 5.5 $4/$20, Sonnet 5.5 $2/$10 per MTok; thinking is billed
+    // at the output rate. Without these rows getPricingForModel("ag", id) returns null
+    // and cost / quota silently fall back to $0.
+    "claude-opus-5-5-high": {
+      input: 4.0,
+      output: 20.0,
+      cached: 0.4,
+      reasoning: 30.0,
+      cache_creation: 4.0,
+    },
+    "claude-opus-5-5-medium": {
+      input: 4.0,
+      output: 20.0,
+      cached: 0.4,
+      reasoning: 30.0,
+      cache_creation: 4.0,
+    },
+    "claude-opus-5-5-low": {
+      input: 4.0,
+      output: 20.0,
+      cached: 0.4,
+      reasoning: 30.0,
+      cache_creation: 4.0,
+    },
+    "claude-sonnet-5-5-high": {
+      input: 2.0,
+      output: 10.0,
+      cached: 0.2,
+      reasoning: 15.0,
+      cache_creation: 2.0,
+    },
+    "claude-sonnet-5-5-medium": {
+      input: 2.0,
+      output: 10.0,
+      cached: 0.2,
+      reasoning: 15.0,
+      cache_creation: 2.0,
+    },
+    "claude-sonnet-5-5-low": {
+      input: 2.0,
+      output: 10.0,
+      cached: 0.2,
+      reasoning: 15.0,
+      cache_creation: 2.0,
     },
     "gpt-oss-120b-medium": {
       input: 0.5,

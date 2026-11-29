@@ -215,16 +215,21 @@ export const MODEL_SPECS: Record<string, ModelSpec> = {
     thinkingBudgetCap: 0,
   },
 
-  // ── Gemini 3.6/3.7 Flash (Antigravity live tiers) ──────────────
+  // ── Gemini 3.6 Flash (retired upstream tiers kept only for back-compat) ───
   // The model id itself selects the upstream reasoning tier. Antigravity
   // still rejects client-supplied thinking parameters, so keep the explicit-parameter
   // capability aligned with the existing Gemini 3.5 tier ids.
   "gemini-3.6-flash-high": { ...GEMINI_35_FLASH_MODEL_SPEC },
   "gemini-3.6-flash-medium": { ...GEMINI_35_FLASH_MODEL_SPEC },
   "gemini-3.6-flash-low": { ...GEMINI_35_FLASH_MODEL_SPEC },
-  "gemini-3.7-flash-high": { ...GEMINI_35_FLASH_MODEL_SPEC },
-  "gemini-3.7-flash-medium": { ...GEMINI_35_FLASH_MODEL_SPEC },
-  "gemini-3.7-flash-low": { ...GEMINI_35_FLASH_MODEL_SPEC },
+  // Gemini 3.5 Flash Lite — served live by the Antigravity backend (probed 200).
+  "gemini-3.5-flash-lite": {
+    maxOutputTokens: 65535,
+    contextWindow: 1048576,
+    supportsThinking: false,
+    supportsTools: true,
+    supportsVision: true,
+  },
 
   // ── Gemini 4 Hydrogen (current Antigravity Cloud Code live tiers) ────────
   // ONE spec per reasoning rung, exactly like Gemini 3.7/3.8: the catalog
@@ -466,6 +471,32 @@ export const MODEL_SPECS: Record<string, ModelSpec> = {
     aliases: BEDROCK_CLAUDE_ALIASES("claude-sonnet-5-5"),
   },
 
+  // ── Claude Sonnet 5.5 (Antigravity per-tier ids) ────────────────
+  // The Antigravity backend serves Claude 5.5 with the tier encoded in the model id
+  // (`-high` / `-medium` / `-low`) instead of an effort field, so each rung needs its
+  // own spec key. Same wire envelope as the family id above.
+  "claude-sonnet-5-5-high": {
+    maxOutputTokens: 65536,
+    contextWindow: 1048576,
+    supportsThinking: true,
+    supportsTools: true,
+    supportsVision: true,
+  },
+  "claude-sonnet-5-5-medium": {
+    maxOutputTokens: 65536,
+    contextWindow: 1048576,
+    supportsThinking: true,
+    supportsTools: true,
+    supportsVision: true,
+  },
+  "claude-sonnet-5-5-low": {
+    maxOutputTokens: 65536,
+    contextWindow: 1048576,
+    supportsThinking: true,
+    supportsTools: true,
+    supportsVision: true,
+  },
+
   // ── Claude Opus 4.6 ─────────────────────────────────────────────
   "claude-opus-4-6": {
     maxOutputTokens: 128000,
@@ -544,6 +575,30 @@ export const MODEL_SPECS: Record<string, ModelSpec> = {
     rejectsForcedToolChoice: true,
     defaultReasoningEffort: "medium",
     aliases: BEDROCK_CLAUDE_ALIASES("claude-opus-5-5", "claude-opus-5.5"),
+  },
+  // Antigravity serves Claude Opus 5.5 with the tier inside the model id
+  // (`-high` / `-medium` / `-low`), so each rung needs its own spec key. The wire
+  // envelope matches the Antigravity Claude rows above (no manual thinking budget).
+  "claude-opus-5-5-high": {
+    maxOutputTokens: 65536,
+    contextWindow: 1048576,
+    supportsThinking: true,
+    supportsTools: true,
+    supportsVision: true,
+  },
+  "claude-opus-5-5-medium": {
+    maxOutputTokens: 65536,
+    contextWindow: 1048576,
+    supportsThinking: true,
+    supportsTools: true,
+    supportsVision: true,
+  },
+  "claude-opus-5-5-low": {
+    maxOutputTokens: 65536,
+    contextWindow: 1048576,
+    supportsThinking: true,
+    supportsTools: true,
+    supportsVision: true,
   },
 
   // ── Claude Opus 5 ───────────────────────────────────────────────

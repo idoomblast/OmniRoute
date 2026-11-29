@@ -29,6 +29,16 @@ const RETIRED_PUBLIC_MODELS = [
   "gemini-2.5-flash",
   "gemini-2.5-flash-lite",
   "gemini-2.5-computer-use-preview-10-2025",
+  // Retired 2026-11-29 — every id below answered HTTP 404 from the live Cloud Code
+  // backend and was removed from both surfaces.
+  "gemini-3.7-flash",
+  "gemini-3.7-flash-high",
+  "gemini-3.7-flash-medium",
+  "gemini-3.7-flash-low",
+  "gemini-3.7-flash-tiered",
+  "gemini-pro-agent",
+  "gemini-3.1-pro-high",
+  "gemini-3.1-pro-low",
 ] as const;
 
 const EXPECTED_LEADING_MODEL_ORDER = [
@@ -36,25 +46,29 @@ const EXPECTED_LEADING_MODEL_ORDER = [
   "gemini-4-hydrogen-high",
   "gemini-4-hydrogen-medium",
   "gemini-4-hydrogen-low",
-  "gemini-3.7-flash-high",
-  "gemini-3.7-flash-medium",
-  "gemini-3.7-flash-low",
-  "gemini-3.7-flash-tiered",
+  "gemini-4-hydrogen-sonar",
   "gemini-3.8-flash-high",
   "gemini-3.8-flash-medium",
   "gemini-3.8-flash-low",
-  "gemini-pro-agent",
-  "gemini-3.1-pro-low",
+  "gemini-3.8-flash-tiered",
+  "gemini-3-flash",
   "gemini-3.1-flash-lite",
+  "gemini-3.5-flash-lite",
   "claude-opus-4-6-thinking",
   "claude-sonnet-4-6",
+  "claude-opus-5-5-high",
+  "claude-opus-5-5-medium",
+  "claude-opus-5-5-low",
+  "claude-sonnet-5-5-high",
+  "claude-sonnet-5-5-medium",
+  "claude-sonnet-5-5-low",
   "gpt-oss-120b-medium",
 ] as const;
 
 const ACTIVE_FLASH_MODEL_IDS = [
-  "gemini-3.7-flash-high",
-  "gemini-3.7-flash-medium",
-  "gemini-3.7-flash-low",
+  "gemini-3.8-flash-high",
+  "gemini-3.8-flash-medium",
+  "gemini-3.8-flash-low",
 ] as const;
 
 test("Antigravity and AGY place their live Gemini Flash tiers first", () => {
@@ -92,34 +106,28 @@ test("AGY free-model metadata excludes unavailable Gemini 2.5 Pro", () => {
   );
 });
 
-test("Antigravity and AGY expose gemini-pro-agent and gemini-3.1-pro-high as callable Gemini 3.1 Pro High ids", () => {
+test("Antigravity and AGY no longer expose the retired Gemini 3.1 Pro ids", () => {
   const antigravityModels = new Map(
     ANTIGRAVITY_PUBLIC_MODELS.map((model) => [model.id, model.name])
   );
   const agyModels = new Map(AGY_PUBLIC_MODELS.map((model) => [model.id, model.name]));
   const agyFreeModels = FREE_MODEL_BUDGETS.filter((model) => model.provider === "agy");
 
-  assert.equal(antigravityModels.has("gemini-3.1-pro-high"), false);
-  assert.equal(agyModels.has("gemini-3.1-pro-high"), false);
-  assert.equal(isUserCallableAntigravityModelId("gemini-3.1-pro-high"), true);
-  assert.equal(isUserCallableAgyModelId("gemini-3.1-pro-high"), false);
-  assert.deepEqual(getAntigravityModelFallbacks("gemini-3.1-pro-high"), []);
-  assert.equal(
-    agyFreeModels.some((model) => model.modelId === "gemini-3.1-pro-high"),
-    false
-  );
-
-  assert.equal(antigravityModels.get("gemini-pro-agent"), "Gemini 3.1 Pro (High)");
-  assert.equal(agyModels.get("gemini-pro-agent"), "Gemini 3.1 Pro (High)");
-  assert.equal(isUserCallableAntigravityModelId("gemini-pro-agent"), true);
-  assert.equal(isUserCallableAgyModelId("gemini-pro-agent"), true);
-  assert.equal(
-    agyFreeModels.find((model) => model.modelId === "gemini-pro-agent")?.displayName,
-    "Gemini 3.1 Pro (High)"
-  );
+  for (const retiredId of ["gemini-pro-agent", "gemini-3.1-pro-high", "gemini-3.1-pro-low"]) {
+    assert.equal(antigravityModels.has(retiredId), false, `${retiredId} must not be public`);
+    assert.equal(agyModels.has(retiredId), false, `${retiredId} must not be public on agy`);
+    assert.equal(isUserCallableAntigravityModelId(retiredId), false, retiredId);
+    assert.equal(isUserCallableAgyModelId(retiredId), false, retiredId);
+    assert.deepEqual(getAntigravityModelFallbacks(retiredId), [], retiredId);
+    assert.equal(
+      agyFreeModels.some((model) => model.modelId === retiredId),
+      false,
+      `${retiredId} must not stay in free-model metadata`
+    );
+  }
 });
 
-test("Antigravity support catalogs expose every live Gemini 3.7 Flash tier", () => {
+test("Antigravity support catalogs expose every live Gemini 3.8 Flash tier", () => {
   const antigravityModelIds = new Set(ANTIGRAVITY_PUBLIC_MODELS.map((model) => model.id));
   const agyModelIds = new Set(AGY_PUBLIC_MODELS.map((model) => model.id));
   const cliAliases = new Set(CLI_TOOLS.antigravity.modelAliases);
@@ -137,14 +145,16 @@ test("Antigravity support catalogs expose every live Gemini 3.7 Flash tier", () 
   }
 });
 
-test("Antigravity support catalogs no longer advertise or price the rejected High id", () => {
+test("Antigravity support catalogs no longer advertise or price any Gemini 3.1 Pro id", () => {
   const cliModelIds = CLI_TOOLS.antigravity.defaultModels.map((model) => model.id);
+  const cliAliases = CLI_TOOLS.antigravity.modelAliases;
   const pricing = getDefaultPricing().ag;
 
-  assert.equal(cliModelIds.includes("gemini-3.1-pro-high"), false);
-  assert.equal(cliModelIds.includes("gemini-pro-agent"), true);
-  assert.equal(pricing["gemini-3.1-pro-high"], undefined);
-  assert.ok(pricing["gemini-pro-agent"]);
+  for (const retiredId of ["gemini-pro-agent", "gemini-3.1-pro-high", "gemini-3.1-pro-low"]) {
+    assert.equal(cliModelIds.includes(retiredId), false, `${retiredId} must leave CLI defaults`);
+    assert.equal(cliAliases.includes(retiredId), false, `${retiredId} must leave CLI aliases`);
+    assert.equal(pricing[retiredId], undefined, `${retiredId} must not be priced`);
+  }
 });
 
 test("Antigravity and AGY support metadata excludes retired Flash ids", () => {
@@ -155,10 +165,16 @@ test("Antigravity and AGY support metadata excludes retired Flash ids", () => {
   );
   const pricing = getDefaultPricing().ag;
 
-  assert.equal(cliAliases.includes("gemini-3-flash"), false);
-  assert.equal(cliModelIds.includes("gemini-3-flash"), false);
-  assert.equal(agyFreeModelIds.includes("gemini-3-flash"), false);
-  assert.equal(pricing["gemini-3-flash"], undefined);
+  assert.equal(cliAliases.includes("gemini-3-flash-agent"), false);
+  assert.equal(cliModelIds.includes("gemini-3-flash-agent"), false);
+  assert.equal(agyFreeModelIds.includes("gemini-3-flash-agent"), false);
+  assert.equal(cliAliases.includes("gemini-3.5-flash-low"), false);
+  // `gemini-3-flash` is a live id on the current catalog (probed 200), so it must stay
+  // selectable and keep a pricing row.
+  assert.equal(cliAliases.includes("gemini-3-flash"), true);
+  assert.equal(cliModelIds.includes("gemini-3-flash"), true);
+  assert.equal(agyFreeModelIds.includes("gemini-3-flash"), true);
+  assert.ok(pricing["gemini-3-flash"]);
 
   for (const modelId of ACTIVE_FLASH_MODEL_IDS) {
     assert.equal(cliAliases.includes(modelId), true, `${modelId} must remain selectable`);

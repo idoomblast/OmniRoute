@@ -321,7 +321,7 @@ test("NB4: no catalog entry collapses onto -sonar (collision guard not exempted)
   // The previous exemption let a future alias collide silently.
   const seen = new Map<string, string>();
   for (const model of ANTIGRAVITY_PUBLIC_MODELS) {
-    if (model.id.startsWith("gemini-3.7-flash")) continue;
+    if (model.id.startsWith("gemini-3.8-flash")) continue;
     const upstream = resolveAntigravityModelId(model.id);
     assert.equal(seen.has(upstream), false, `${model.id} collides with ${seen.get(upstream)}`);
     seen.set(upstream, model.id);

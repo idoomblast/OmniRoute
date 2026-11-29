@@ -1,13 +1,16 @@
 import { deleteModelAlias, getModelAliases, setModelAlias } from "@/lib/db/models";
 
 export const DEFAULT_MODEL_ALIAS_SEED = Object.freeze({
-  "gemini-3.1-pro": "agy/gemini-pro-agent",
   "gemini-3.1-flash-lite-preview": "gemini/gemini-3.1-flash-lite",
 });
 
 // Remove only aliases that still match a default value previously shipped by OmniRoute.
 // User-customized targets with the same alias key are intentionally preserved.
 export const RETIRED_DEFAULT_MODEL_ALIAS_SEED = Object.freeze({
+  // Gemini 3.1 Pro retired upstream (HTTP 404 on every Antigravity id, probed
+  // 2026-11-29), so the seeds that pointed at agy/gemini-pro-agent must go — a live
+  // alias onto a dead model turns a clear 404 into a confusing combo failure.
+  "gemini-3.1-pro": ["agy/gemini-pro-agent"],
   "gemini-3-pro-high": ["agy/gemini-3.1-pro-high", "agy/gemini-pro-agent"],
   "gemini-3-pro-low": "agy/gemini-3.1-pro-low",
   "gemini-3-pro-preview": "agy/gemini-pro-agent",

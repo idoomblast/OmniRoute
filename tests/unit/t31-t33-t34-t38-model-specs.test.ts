@@ -21,12 +21,17 @@ test("T31: antigravity static catalog exposes client-visible Gemini preview IDs"
   // catalog) retired the `gemini-3-pro-preview` alias, so assert the current
   // client-visible top flash tier instead.
   const staticIds = (getStaticModelsForProvider("antigravity") || []).map((m) => m.id);
-  assert.ok(staticIds.includes("gemini-3.7-flash-high"));
+  assert.ok(staticIds.includes("gemini-3.8-flash-high"));
   assert.ok(!staticIds.includes("gemini-3-pro-preview"));
-  // #3303 (agy parity, discussion #3184): the Gemini + Claude budget tiers ARE
-  // client-visible on the Antigravity OAuth backend (Claude was never removed).
-  assert.ok(staticIds.includes("gemini-3.1-pro-low"));
+  // #3303 (agy parity, discussion #3184): Claude budget tiers ARE client-visible on the
+  // Antigravity OAuth backend. Gemini 3.1 Pro retired upstream on 2026-11-29 (HTTP 404),
+  // so its ids must be gone from the static catalog.
+  assert.ok(!staticIds.includes("gemini-3.1-pro-low"));
+  assert.ok(!staticIds.includes("gemini-3.1-pro-high"));
+  assert.ok(!staticIds.includes("gemini-pro-agent"));
   assert.ok(staticIds.includes("claude-sonnet-4-6"));
+  assert.ok(staticIds.includes("claude-opus-5-5-high"));
+  assert.ok(staticIds.includes("claude-sonnet-5-5-low"));
   // The legacy cloaked Claude aliases remain absent.
   assert.ok(!staticIds.includes("gemini-claude-sonnet-4-5-thinking"));
   assert.ok(!staticIds.includes("gemini-claude-opus-4-5-thinking"));

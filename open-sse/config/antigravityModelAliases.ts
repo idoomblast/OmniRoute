@@ -7,53 +7,44 @@ export const ANTIGRAVITY_PUBLIC_MODELS = buildSurfaceCatalog(ANTIGRAVITY_SHARED_
 
 export const ANTIGRAVITY_MODEL_ALIASES = Object.freeze({
   // Gemini 4 Hydrogen. Each rung is its own upstream model id that carries its tier
-  // (low|medium|high|xhigh — the catalog's fourth entry is "Extra High"), exactly like
-  // Gemini 3.7/3.8, so tier ids must NOT collapse onto `gemini-4-hydrogen-sonar`:
-  // -sonar is a separate smaller-output model (65536 vs 262144 output tokens) that
-  // does not implement XHIGH and answers 400 "Thinking level is unsupported:
-  // THINKING_LEVEL_XHIGH" for the fourth rung. Tier ids are served by the cli client
-  // profile only; with the ide profile they answer 404 (see
+  // (low|medium|high|xhigh — the catalog's fourth entry is "Extra High"), so tier ids
+  // must NOT collapse onto `gemini-4-hydrogen-sonar`: sonar is a separate smaller-output
+  // model (65536 vs 262144 output tokens) that does not implement XHIGH and answers 400
+  // "Thinking level is unsupported: THINKING_LEVEL_XHIGH" for the fourth rung. Tier ids
+  // are served by the cli client profile only; with the ide profile they answer 404 (see
   // antigravityThinkingLevels.ts → resolveAntigravityClientProfileForModel).
   "gemini-4-hydrogen": "gemini-4-hydrogen-high",
   "gemini-4-hydrogen-extra": "gemini-4-hydrogen-xhigh",
   "gemini-4-hydrogen-max": "gemini-4-hydrogen-xhigh",
-  // Gemini 3.7 Flash tiers map to the upstream tiered endpoint model; the thinking
-  // budget is steered via generationConfig.thinkingConfig.thinkingBudget.
-  "gemini-3.7-flash": "gemini-3.7-flash-tiered",
-  "gemini-3.7-flash-high": "gemini-3.7-flash-tiered",
-  "gemini-3.7-flash-medium": "gemini-3.7-flash-tiered",
-  "gemini-3.7-flash-low": "gemini-3.7-flash-tiered",
   // Gemini 3.8 Flash tiers are served DIRECTLY by the live Cloud Code upstream
-  // (v1internal:streamGenerateContent) at their own tier ids — unlike 3.7, there is no
-  // shared "-tiered" endpoint for 3.8. -high/-medium/-low are accepted verbatim; only
-  // the bare display id needs a default-tier alias.
+  // (v1internal:streamGenerateContent) at their own tier ids. -high/-medium/-low are
+  // accepted verbatim; only the bare display id needs a default-tier alias.
   "gemini-3.8-flash": "gemini-3.8-flash-high",
   "gpt-oss-120b": "gpt-oss-120b-medium",
-  // gemini-3.1-pro-low is not aliased: the upstream accepts it verbatim.
-  // gemini-3.1-pro-high: the discovery slot returns HTTP 400 on v1internal;
-  // the live upstream id is gemini-pro-agent (see ANTIGRAVITY_PUBLIC_MODELS).
-  "gemini-3.1-pro-high": "gemini-pro-agent",
   "gemini-3-pro-image-preview": "gemini-3-pro-image",
-  // Legacy Claude display ids → current upstream ids. NOTE: an earlier comment here
-  // assumed Claude was removed from Antigravity 2.0 and would 404; discussion #3184
-  // disproved that — the Antigravity OAuth backend still serves claude-opus-4-6-thinking
-  // and claude-sonnet-4-6 (now listed in ANTIGRAVITY_PUBLIC_MODELS above). These aliases
-  // remap the old gemini-claude-* ids to the live upstream ids.
+  // Legacy Claude display ids → the live upstream ids. The Antigravity OAuth backend
+  // serves claude-opus-4-6-thinking and claude-sonnet-4-6 verbatim, plus the Claude 5.5
+  // per-tier ids; the bare 5.5 family names default to their High rung because the tier
+  // is encoded in the model id, not in a thinking config.
   "gemini-claude-sonnet-4-5": "claude-sonnet-4-6",
   "gemini-claude-sonnet-4-5-thinking": "claude-sonnet-4-6",
   "gemini-claude-opus-4-5-thinking": "claude-opus-4-6-thinking",
+  "claude-opus-5-5": "claude-opus-5-5-high",
+  "claude-sonnet-5-5": "claude-sonnet-5-5-high",
 });
 
 type AntigravityModelAliasMap = Record<string, string>;
 
 /**
- * Per-request upstream-id fallback chains for callable Gemini 3.1 Pro tiers.
- * Each chain starts with its own key and every candidate is listed at most once.
+ * Per-request upstream-id fallback chains for callable Antigravity tiers.
+ *
+ * Empty today: the only chain here was for `gemini-3.1-pro-low` → `gemini-3-pro-low`,
+ * and both ids retired upstream (HTTP 404, probed 2026-11-29). Keep the map (and
+ * `getAntigravityModelFallbacks`) so a future tier can declare a chain without touching
+ * the executor.
  */
 export const ANTIGRAVITY_PRO_FALLBACK_CHAINS: Readonly<Record<string, readonly string[]>> =
-  Object.freeze({
-    "gemini-3.1-pro-low": Object.freeze(["gemini-3.1-pro-low", "gemini-3-pro-low"]),
-  });
+  Object.freeze({});
 
 /**
  * Return the ordered upstream-id fallback chain for `modelId` (the requested id first), or
@@ -119,6 +110,18 @@ const ANTIGRAVITY_RETIRED_MODEL_IDS = new Set([
   "gemini-2.5-flash",
   "gemini-2.5-flash-lite",
   "gemini-2.5-computer-use-preview-10-2025",
+  // Retired 2026-11-29 — all of these answered HTTP 404 from the live Cloud Code
+  // upstream when probed through the gateway (the Gemini 3.7 Flash line and the
+  // Gemini 3.1 Pro ids it replaced). `gemini-3.1-pro-high` is the client-facing
+  // alias for `gemini-pro-agent`, so it retires with it.
+  "gemini-3.7-flash",
+  "gemini-3.7-flash-high",
+  "gemini-3.7-flash-medium",
+  "gemini-3.7-flash-low",
+  "gemini-3.7-flash-tiered",
+  "gemini-pro-agent",
+  "gemini-3.1-pro-high",
+  "gemini-3.1-pro-low",
 ]);
 
 const ANTIGRAVITY_NON_CHAT_MODEL_PATTERN =

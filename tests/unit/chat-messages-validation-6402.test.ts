@@ -179,13 +179,21 @@ for (const model of ANTIGRAVITY_GEMINI_MODELS) {
 test("Antigravity Gemini-family regression covers every current callable tier", () => {
   const coveredModels = new Set(ANTIGRAVITY_GEMINI_MODELS);
   for (const model of [
-    "gemini-pro-agent",
-    "gemini-3.1-pro-low",
-    "gemini-3.7-flash-high",
-    "gemini-3.7-flash-medium",
-    "gemini-3.7-flash-low",
+    "gemini-4-hydrogen-xhigh",
+    "gemini-4-hydrogen-sonar",
+    "gemini-3.8-flash-high",
+    "gemini-3.8-flash-medium",
+    "gemini-3.8-flash-low",
+    "gemini-3.8-flash-tiered",
+    "gemini-3-flash",
     "gemini-3.1-flash-lite",
+    "gemini-3.5-flash-lite",
   ]) {
     assert.ok(coveredModels.has(model), `expected regression coverage for ${model}`);
+  }
+  // Retired upstream on 2026-11-29 (HTTP 404) -- must not come back into coverage
+  // through an alias entry pointing at a dead id.
+  for (const model of ["gemini-pro-agent", "gemini-3.1-pro-low", "gemini-3.7-flash-tiered"]) {
+    assert.equal(coveredModels.has(model), false, `${model} retired, must not be routed`);
   }
 });

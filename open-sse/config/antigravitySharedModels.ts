@@ -3,6 +3,11 @@
 // `agy` (CLI) and `antigravity` (IDE) share the same backend. Adding a model
 // to both surfaces = one edit here. Each surface can still diverge via an
 // explicit add/remove delta in its own file (currently both deltas are empty).
+//
+// Every id below was probed live against the Antigravity Cloud Code backend
+// (2026-11-29, consumer OAuth account with cli entitlement): ids that answered
+// HTTP 404 are retired upstream and must not be listed here — see
+// ANTIGRAVITY_RETIRED_MODEL_IDS in antigravityModelAliases.ts.
 
 export const ANTIGRAVITY_SHARED_MODELS = Object.freeze([
   // Gemini 4 Hydrogen — one model id per reasoning rung, exactly like Gemini
@@ -48,38 +53,12 @@ export const ANTIGRAVITY_SHARED_MODELS = Object.freeze([
     supportsVision: true,
     toolCalling: true,
   },
-  // Gemini 3.7 Flash tiers. The live endpoint selects High by default and advertises
-  // all three ids to both the IDE 2.5.5 and CLI 1.1.x clients.
+  // `gemini-4-hydrogen-sonar` is a separate, smaller-output model (65536) that does
+  // not implement xhigh. It is advertised by the ide catalog and answers 200 on
+  // generation, so it stays public as its own id.
   {
-    id: "gemini-3.7-flash-high",
-    name: "Gemini 3.7 Flash (High)",
-    contextLength: 1048576,
-    maxOutputTokens: 65536,
-    supportsReasoning: true,
-    supportsVision: true,
-    toolCalling: true,
-  },
-  {
-    id: "gemini-3.7-flash-medium",
-    name: "Gemini 3.7 Flash (Medium)",
-    contextLength: 1048576,
-    maxOutputTokens: 65536,
-    supportsReasoning: true,
-    supportsVision: true,
-    toolCalling: true,
-  },
-  {
-    id: "gemini-3.7-flash-low",
-    name: "Gemini 3.7 Flash (Low)",
-    contextLength: 1048576,
-    maxOutputTokens: 65536,
-    supportsReasoning: true,
-    supportsVision: true,
-    toolCalling: true,
-  },
-  {
-    id: "gemini-3.7-flash-tiered",
-    name: "Gemini 3.7 Flash (Tiered)",
+    id: "gemini-4-hydrogen-sonar",
+    name: "Gemini 4 Hydrogen (Sonar)",
     contextLength: 1048576,
     maxOutputTokens: 65536,
     supportsReasoning: true,
@@ -87,7 +66,9 @@ export const ANTIGRAVITY_SHARED_MODELS = Object.freeze([
     toolCalling: true,
   },
   // Gemini 3.8 Flash tiers. Served directly at these ids by the live upstream — no
-  // shared "-tiered" endpoint exists for 3.8 (unlike 3.7).
+  // shared "-tiered" endpoint exists for 3.8 (unlike 3.7). The `-tiered` id is what
+  // tiered-only accounts see in their live catalog, so it stays listed as the
+  // routable target for those accounts.
   {
     id: "gemini-3.8-flash-high",
     name: "Gemini 3.8 Flash (High)",
@@ -115,23 +96,22 @@ export const ANTIGRAVITY_SHARED_MODELS = Object.freeze([
     supportsVision: true,
     toolCalling: true,
   },
-  // Gemini 3.1 Pro budget tiers. Live streamGenerateContent validation uses
-  // `gemini-pro-agent` for High; the separately advertised `gemini-3.1-pro-high`
-  // discovery slot currently returns HTTP 400 and is intentionally not public.
   {
-    id: "gemini-pro-agent",
-    name: "Gemini 3.1 Pro (High)",
+    id: "gemini-3.8-flash-tiered",
+    name: "Gemini 3.8 Flash (Tiered)",
     contextLength: 1048576,
-    maxOutputTokens: 65535,
+    maxOutputTokens: 65536,
     supportsReasoning: true,
     supportsVision: true,
     toolCalling: true,
   },
+  // Gemini 3 Flash — still served live (probed 200); it is the id the older
+  // client profiles report for the non-tiered Flash surface.
   {
-    id: "gemini-3.1-pro-low",
-    name: "Gemini 3.1 Pro (Low)",
+    id: "gemini-3-flash",
+    name: "Gemini 3 Flash",
     contextLength: 1048576,
-    maxOutputTokens: 65535,
+    maxOutputTokens: 65536,
     supportsReasoning: true,
     supportsVision: true,
     toolCalling: true,
@@ -139,6 +119,13 @@ export const ANTIGRAVITY_SHARED_MODELS = Object.freeze([
   {
     id: "gemini-3.1-flash-lite",
     name: "Gemini 3.1 Flash Lite",
+    contextLength: 1048576,
+    maxOutputTokens: 65535,
+    toolCalling: true,
+  },
+  {
+    id: "gemini-3.5-flash-lite",
+    name: "Gemini 3.5 Flash Lite",
     contextLength: 1048576,
     maxOutputTokens: 65535,
     toolCalling: true,
@@ -157,6 +144,64 @@ export const ANTIGRAVITY_SHARED_MODELS = Object.freeze([
   {
     id: "claude-sonnet-4-6",
     name: "Claude Sonnet 4.6 (Thinking)",
+    contextLength: 1048576,
+    maxOutputTokens: 65536,
+    supportsReasoning: true,
+    supportsVision: true,
+    toolCalling: true,
+  },
+  // Claude 5.5 tiers on the Antigravity backend. Advertised by the live
+  // `:fetchAvailableModels` catalog and served at these exact ids (probed 200 on
+  // 2026-11-29); the tier is encoded in the id, so they must not collapse onto a
+  // single `claude-opus-5-5` / `claude-sonnet-5-5` id.
+  {
+    id: "claude-opus-5-5-high",
+    name: "Claude Opus 5.5 (High)",
+    contextLength: 1048576,
+    maxOutputTokens: 65536,
+    supportsReasoning: true,
+    supportsVision: true,
+    toolCalling: true,
+  },
+  {
+    id: "claude-opus-5-5-medium",
+    name: "Claude Opus 5.5 (Medium)",
+    contextLength: 1048576,
+    maxOutputTokens: 65536,
+    supportsReasoning: true,
+    supportsVision: true,
+    toolCalling: true,
+  },
+  {
+    id: "claude-opus-5-5-low",
+    name: "Claude Opus 5.5 (Low)",
+    contextLength: 1048576,
+    maxOutputTokens: 65536,
+    supportsReasoning: true,
+    supportsVision: true,
+    toolCalling: true,
+  },
+  {
+    id: "claude-sonnet-5-5-high",
+    name: "Claude Sonnet 5.5 (High)",
+    contextLength: 1048576,
+    maxOutputTokens: 65536,
+    supportsReasoning: true,
+    supportsVision: true,
+    toolCalling: true,
+  },
+  {
+    id: "claude-sonnet-5-5-medium",
+    name: "Claude Sonnet 5.5 (Medium)",
+    contextLength: 1048576,
+    maxOutputTokens: 65536,
+    supportsReasoning: true,
+    supportsVision: true,
+    toolCalling: true,
+  },
+  {
+    id: "claude-sonnet-5-5-low",
+    name: "Claude Sonnet 5.5 (Low)",
     contextLength: 1048576,
     maxOutputTokens: 65536,
     supportsReasoning: true,

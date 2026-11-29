@@ -17,14 +17,13 @@ function getPublicModel(id: string) {
   return ANTIGRAVITY_PUBLIC_MODELS.find((model) => model.id === id) as any;
 }
 
-// #10537 retired the single-alias `gemini-3.7-flash` (which mapped to the upstream
-// `gemini-3.7-flash-tiered`) in favor of three directly-callable tiered public models —
-// the suffixed ids now work upstream without the collapsing alias. Keep this list in sync
-// with ANTIGRAVITY_PUBLIC_MODELS/ANTIGRAVITY_MODEL_ALIASES instead of the retired bare id.
+// Gemini 3.7 Flash retired upstream on 2026-11-29: every id in that line answers HTTP
+// 404 from the live Cloud Code backend, so it is out of the public catalog and out of the
+// alias map. The live Flash generation is 3.8, served directly at its own tier ids.
 const EXPECTED_FLASH_TIERS = [
-  ["gemini-3.7-flash-high", "Gemini 3.7 Flash (High)"],
-  ["gemini-3.7-flash-medium", "Gemini 3.7 Flash (Medium)"],
-  ["gemini-3.7-flash-low", "Gemini 3.7 Flash (Low)"],
+  ["gemini-3.8-flash-high", "Gemini 3.8 Flash (High)"],
+  ["gemini-3.8-flash-medium", "Gemini 3.8 Flash (Medium)"],
+  ["gemini-3.8-flash-low", "Gemini 3.8 Flash (Low)"],
 ] as const;
 
 const RETIRED_FLASH_IDS = [
@@ -38,6 +37,15 @@ const RETIRED_FLASH_IDS = [
   "gemini-3.5-flash-medium",
   "gemini-3.5-flash-high",
   "gemini-3.5-flash-preview",
+  // Retired 2026-11-29 (HTTP 404 upstream).
+  "gemini-3.7-flash",
+  "gemini-3.7-flash-high",
+  "gemini-3.7-flash-medium",
+  "gemini-3.7-flash-low",
+  "gemini-3.7-flash-tiered",
+  "gemini-pro-agent",
+  "gemini-3.1-pro-high",
+  "gemini-3.1-pro-low",
 ] as const;
 
 test("toClientAntigravityQuotaModelId preserves upstream Gemini Flash bucket IDs", () => {
@@ -58,11 +66,14 @@ test("toClientAntigravityQuotaModelId preserves upstream Gemini Flash bucket IDs
 test("resolveAntigravityModelId maps the documented Antigravity aliases to upstream IDs", () => {
   assert.equal(resolveAntigravityModelId("gemini-3-pro-image-preview"), "gemini-3-pro-image");
   for (const [modelId] of EXPECTED_FLASH_TIERS) {
-    assert.equal(resolveAntigravityModelId(modelId), "gemini-3.7-flash-tiered");
+    assert.equal(resolveAntigravityModelId(modelId), modelId);
   }
-  assert.equal(resolveAntigravityModelId("gemini-3.7-flash"), "gemini-3.7-flash-tiered");
-  assert.equal(resolveAntigravityModelId("gemini-3.7-flash-tiered"), "gemini-3.7-flash-tiered");
   assert.equal(resolveAntigravityModelId("gemini-3.8-flash"), "gemini-3.8-flash-high");
+  assert.equal(resolveAntigravityModelId("claude-opus-5-5"), "claude-opus-5-5-high");
+  assert.equal(resolveAntigravityModelId("claude-sonnet-5-5"), "claude-sonnet-5-5-high");
+  // A retired id must never be rewritten onto another model: callers get a clean 404
+  // instead of silently running a different model.
+  assert.equal(resolveAntigravityModelId("gemini-3.7-flash"), "gemini-3.7-flash");
   assert.equal(resolveAntigravityModelId("gemini-3.8-flash-high"), "gemini-3.8-flash-high");
   assert.equal(resolveAntigravityModelId("gemini-3.8-flash-medium"), "gemini-3.8-flash-medium");
   assert.equal(resolveAntigravityModelId("gemini-3.8-flash-low"), "gemini-3.8-flash-low");
@@ -100,17 +111,21 @@ test("isUserCallableAntigravityModelId only allows public chat-capable model IDs
   assert.equal(isUserCallableAntigravityModelId("gemini-2.5-flash"), false);
   assert.equal(isUserCallableAntigravityModelId("gemini-2.5-flash-lite"), false);
   assert.equal(isUserCallableAntigravityModelId("gemini-2.5-flash-thinking"), false);
-  assert.equal(isUserCallableAntigravityModelId("gemini-pro-agent"), true);
   // #3184: Claude IS user-callable through the Antigravity OAuth provider (same backend as
   // `agy`, verified empirically). An earlier assumption that it was removed in Antigravity
   // 2.0 was wrong.
   assert.equal(isUserCallableAntigravityModelId("claude-opus-4-6-thinking"), true);
   assert.equal(isUserCallableAntigravityModelId("claude-sonnet-4-6"), true);
   assert.equal(isUserCallableAntigravityModelId("claude-sonnet-5"), false);
-  // The advertised pro-high discovery slot rejects content requests; use pro-agent High.
-  assert.equal(isUserCallableAntigravityModelId("gemini-3.1-pro-high"), true);
-  assert.equal(isUserCallableAntigravityModelId("gemini-pro-agent"), true);
-  assert.equal(isUserCallableAntigravityModelId("gemini-3.1-pro-low"), true);
+  // Claude 5.5 arrives as per-tier ids and each rung is callable on its own.
+  for (const tier of ["high", "medium", "low"]) {
+    assert.equal(isUserCallableAntigravityModelId(`claude-opus-5-5-${tier}`), true, tier);
+    assert.equal(isUserCallableAntigravityModelId(`claude-sonnet-5-5-${tier}`), true, tier);
+  }
+  // Gemini 3.7 Flash and Gemini 3.1 Pro retired upstream on 2026-11-29.
+  assert.equal(isUserCallableAntigravityModelId("gemini-pro-agent"), false);
+  assert.equal(isUserCallableAntigravityModelId("gemini-3.1-pro-high"), false);
+  assert.equal(isUserCallableAntigravityModelId("gemini-3.1-pro-low"), false);
   assert.equal(isUserCallableAntigravityModelId("tab_flash_lite_preview"), false);
   assert.equal(isUserCallableAntigravityModelId("unknown-model"), false);
 });

@@ -32,6 +32,16 @@ const AGY_RETIRED_MODEL_IDS = new Set([
   "gemini-2.5-flash-thinking",
   "gemini-2.5-flash",
   "gemini-2.5-flash-lite",
+  // Retired 2026-11-29 — the Gemini 3.7 Flash line and the Gemini 3.1 Pro ids both
+  // answered HTTP 404 from the live Cloud Code upstream.
+  "gemini-3.7-flash",
+  "gemini-3.7-flash-high",
+  "gemini-3.7-flash-medium",
+  "gemini-3.7-flash-low",
+  "gemini-3.7-flash-tiered",
+  "gemini-pro-agent",
+  "gemini-3.1-pro-high",
+  "gemini-3.1-pro-low",
 ]);
 
 const AGY_CLIENT_VISIBLE_MODEL_NAMES = Object.freeze(

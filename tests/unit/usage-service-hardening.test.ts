@@ -185,7 +185,7 @@ test("usage service covers Antigravity quota parsing, exclusions and forbidden a
             "gemini-unlimited": {
               quotaInfo: {},
             },
-            "gemini-pro-agent": {
+            "gemini-3-flash": {
               quotaInfo: { remainingFraction: 1 },
             },
             "internal-model": {
@@ -210,9 +210,9 @@ test("usage service covers Antigravity quota parsing, exclusions and forbidden a
   // #3184: claude-sonnet-4-6 is user-callable on the Antigravity backend, so its quota is
   // surfaced. tab_flash_lite_preview (not chat-callable), gemini-unlimited (no quota), and
   // internal-model (internal) are still filtered out by the hardening logic.
-  assert.deepEqual(Object.keys(usage.quotas).sort(), ["claude-sonnet-4-6", "gemini-pro-agent"]);
-  assert.equal(usage.quotas["gemini-pro-agent"].total, 0);
-  assert.equal(usage.quotas["gemini-pro-agent"].remainingPercentage, 100);
+  assert.deepEqual(Object.keys(usage.quotas).sort(), ["claude-sonnet-4-6", "gemini-3-flash"]);
+  assert.equal(usage.quotas["gemini-3-flash"].total, 0);
+  assert.equal(usage.quotas["gemini-3-flash"].remainingPercentage, 100);
   assert.equal(usage.quotas["claude-sonnet-4-6"].remainingPercentage, 40);
   const loadCodeAssistCall = calls.find((call) => call.url.includes("loadCodeAssist"));
   assert.equal(
@@ -259,7 +259,7 @@ test("usage service prefers Antigravity retrieveUserQuota over catalog quotaInfo
       return new Response(
         JSON.stringify({
           models: {
-            "gemini-3.7-flash-high": {
+            "gemini-3.8-flash-high": {
               quotaInfo: {
                 remainingFraction: 1,
                 resetTime: new Date(Date.now() + 60_000).toISOString(),
@@ -276,7 +276,7 @@ test("usage service prefers Antigravity retrieveUserQuota over catalog quotaInfo
         JSON.stringify({
           buckets: [
             {
-              modelId: "gemini-3.7-flash-high",
+              modelId: "gemini-3.8-flash-high",
               remainingFraction: 0.25,
               resetTime: new Date(Date.now() + 60_000).toISOString(),
             },
@@ -294,9 +294,9 @@ test("usage service prefers Antigravity retrieveUserQuota over catalog quotaInfo
     accessToken: `ag-token-live-quota-${Date.now()}`,
   });
 
-  assert.equal(usage.quotas["gemini-3.7-flash-high"].remainingPercentage, 25);
-  assert.equal(usage.quotas["gemini-3.7-flash-high"].used, 750);
-  assert.equal(usage.quotas["gemini-3.7-flash-high"].quotaSource, "retrieveUserQuota");
+  assert.equal(usage.quotas["gemini-3.8-flash-high"].remainingPercentage, 25);
+  assert.equal(usage.quotas["gemini-3.8-flash-high"].used, 750);
+  assert.equal(usage.quotas["gemini-3.8-flash-high"].quotaSource, "retrieveUserQuota");
 });
 
 test("usage service preserves Antigravity upstream quota bucket ids", async () => {
@@ -317,9 +317,9 @@ test("usage service preserves Antigravity upstream quota bucket ids", async () =
       return new Response(
         JSON.stringify({
           models: {
-            "gemini-3.7-flash-low": { quotaInfo: { remainingFraction: 1 } },
-            "gemini-3.7-flash-medium": { quotaInfo: { remainingFraction: 1 } },
-            "gemini-3.7-flash-high": { quotaInfo: { remainingFraction: 1 } },
+            "gemini-3.8-flash-low": { quotaInfo: { remainingFraction: 1 } },
+            "gemini-3.8-flash-medium": { quotaInfo: { remainingFraction: 1 } },
+            "gemini-3.8-flash-high": { quotaInfo: { remainingFraction: 1 } },
             "gemini-3-flash-agent": { quotaInfo: { remainingFraction: 1 } },
           },
         }),
@@ -331,8 +331,8 @@ test("usage service preserves Antigravity upstream quota bucket ids", async () =
       return new Response(
         JSON.stringify({
           buckets: [
-            { modelId: "gemini-3.7-flash-high", remainingFraction: 0.5 },
-            { modelId: "gemini-3.7-flash-low", remainingFraction: 0.25 },
+            { modelId: "gemini-3.8-flash-high", remainingFraction: 0.5 },
+            { modelId: "gemini-3.8-flash-low", remainingFraction: 0.25 },
           ],
         }),
         { status: 200 }
@@ -347,9 +347,9 @@ test("usage service preserves Antigravity upstream quota bucket ids", async () =
     accessToken: `ag-token-legacy-buckets-${Date.now()}`,
   });
 
-  assert.equal(usage.quotas["gemini-3.7-flash-high"].remainingPercentage, 50);
-  assert.equal(usage.quotas["gemini-3.7-flash-low"].remainingPercentage, 25);
-  assert.equal(usage.quotas["gemini-3.7-flash-medium"].remainingPercentage, 100);
+  assert.equal(usage.quotas["gemini-3.8-flash-high"].remainingPercentage, 50);
+  assert.equal(usage.quotas["gemini-3.8-flash-low"].remainingPercentage, 25);
+  assert.equal(usage.quotas["gemini-3.8-flash-medium"].remainingPercentage, 100);
   assert.equal(usage.quotas["gemini-3-flash-agent"], undefined);
 });
 
@@ -379,7 +379,7 @@ test("usage service retries Antigravity fetchAvailableModels across the shared f
     return new Response(
       JSON.stringify({
         models: {
-          "gemini-pro-agent": {
+          "gemini-3-flash": {
             quotaInfo: {
               remainingFraction: 0.5,
               resetTime: new Date(Date.now() + 60_000).toISOString(),
@@ -404,7 +404,7 @@ test("usage service retries Antigravity fetchAvailableModels across the shared f
   );
   assert.match(quotaCalls.at(-1)?.init.headers["User-Agent"], /^antigravity\/ide\//);
   assert.equal(usage.plan, "Business");
-  assert.ok(usage.quotas["gemini-pro-agent"] !== undefined);
+  assert.ok(usage.quotas["gemini-3-flash"] !== undefined);
 });
 
 test("usage service manual Antigravity refresh bypasses usage TTL caches", async () => {
