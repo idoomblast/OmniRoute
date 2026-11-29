@@ -441,10 +441,10 @@ export const DEGRADED_TIER_WARNING =
   "CLI model discovery failed — Gemini 4 tier models kept from the last successful refresh";
 
 /**
- * Re-add the four Hydrogen tier ids from the connection's last-known-good rows when a
- * cli sweep failed. Everything else stays exactly as the primary sweep reported: the
- * authoritative profile owns the non-tier catalog, and the supplement can only ever
- * contribute tiers.
+ * Re-add the exact Gemini 4 tier ids (Hydrogen/Neon/Carbon/Argon rungs, per the tier
+ * table) from the connection's last-known-good rows when a cli sweep failed. Everything
+ * else stays exactly as the primary sweep reported: the authoritative profile owns the
+ * non-tier catalog, and the supplement can only ever contribute tiers.
  */
 export function mergeLastKnownTiers(
   models: Array<{ id: string; name: string }>,
@@ -519,11 +519,11 @@ export async function fetchAntigravityDiscoveryModelsCached(
       return { models: [], ok: false };
     }
 
-    // Gemini 4 Hydrogen tier ids (low|medium|high|xhigh) are advertised only by the
-    // cli catalog: the ide catalog lists 17 models and contains none of them. If the
-    // connection runs ide, supplement the authoritative catalog with EXACTLY the four
-    // entitled tier ids — never the rest of the cli catalog, which would publish
-    // unrelated cli-only models the non-tier path deliberately keeps on ide.
+    // Gemini 4 tier ids (the exact per-family rungs in the tier table) are advertised
+    // only by the cli catalog: the ide catalog lists 17 models and contains none of
+    // them. If the connection runs ide, supplement the authoritative catalog with
+    // EXACTLY those entitled tier ids — never the rest of the cli catalog, which would
+    // publish unrelated cli-only models the non-tier path deliberately keeps on ide.
     if (profile === "cli") {
       return { models: primary.models, ok: true };
     }

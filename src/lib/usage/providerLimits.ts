@@ -692,11 +692,9 @@ export async function getSanitizedCachedProviderLimitsMap(): Promise<
 
   const sanitizableConnections = [
     ...((await getProviderConnections({
-      isActive: true,
       provider: "antigravity",
     })) as unknown as ProviderConnectionLike[]),
     ...((await getProviderConnections({
-      isActive: true,
       provider: "agy",
     })) as unknown as ProviderConnectionLike[]),
   ];
@@ -922,6 +920,7 @@ export async function fetchAndPersistProviderLimits(
           : undefined
         : previous.bankedResetCredits;
       let served: ProviderLimitsCacheEntry = previous;
+      const sanitizedPrevious = sanitizeProviderLimitsCacheForConnection(connection, previous);
       if (isClaude && previous.bankedResetCredits !== bankedResetCredits) {
         const { bankedResetCredits: _cached, ...rest } = previous;
         served = setProviderLimitsCache(
@@ -931,7 +930,10 @@ export async function fetchAndPersistProviderLimits(
       }
       const staleUsage: JsonRecord = {
         ...usage,
-        quotas: previous.quotas,
+        // The retained entry may predate the callable-model filter, so sanitize a copy
+        // before serving it: a stale response must never resurrect `*-disabled`
+        // buckets (or any other unentitled id) that the fresh path just dropped.
+        quotas: sanitizedPrevious?.quotas ?? previous.quotas,
         modelQuotas: previous.modelQuotas,
         plan: previous.plan ?? usage.plan ?? null,
         bankedResetCredits,
@@ -980,7 +982,14 @@ export async function syncAllProviderLimits(
       if (!cache.quotas && cache.message) {
         const previous = getProviderLimitsCache(connectionId);
         if (previous?.quotas && Object.keys(previous.quotas).length > 0) {
-          caches[connectionId] = previous;
+          // Same guarantee as the fresh path: a retained entry must not leak
+          // `*-disabled` (or otherwise unentitled) buckets back into the response.
+          const retained =
+            sanitizeProviderLimitsCacheForConnection(
+              connections.find((c) => c.id === connectionId),
+              previous
+            ) || previous;
+          caches[connectionId] = retained;
         } else {
           caches[connectionId] = cache;
         }

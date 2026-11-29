@@ -122,8 +122,11 @@ export function parseAntigravityGemini4TierModelId(
 
 /**
  * The tier a Gemini 4 tier id encodes, or null when the id does not encode one.
- * `gemini-4-hydrogen-sonar`, the `-tiered-*` variants, and every other Gemini 4
- * family return null. The family is available through `parseAntigravityGemini4TierModelId`.
+ * Accepts the exact per-family rungs in `GEMINI4_TIER_MODEL_IDS` (Hydrogen and Neon
+ * low/medium/high/xhigh; Carbon and Argon low/medium/high). `gemini-4-hydrogen-sonar`,
+ * the `-tiered-*` variants, bare family ids, `*-disabled` ids, and any rung a family
+ * does not serve return null. The family is available through
+ * `parseAntigravityGemini4TierModelId`.
  */
 export function antigravityGemini4TierFromModelId(
   modelId: string | null | undefined
