@@ -12,6 +12,8 @@
  * This module applies the same operator-configured, per-provider pipeline to
  * the Gemini-shaped envelope text. It is deliberately narrow:
  *   - text-only ops: `replace_text`, `replace_regex`, `obfuscate_words`
+ *   - block-insert ops: `prepend_system_block`, `append_system_block`, which
+ *     insert one new text part before/after `systemInstruction.parts`
  *   - default target is the system instruction (where third-party-agent
  *     fingerprints live); `messages` must be opted into via `op.targets`
  *   - function-call/response/inline-data parts are never rewritten, so tool
@@ -19,6 +21,11 @@
  *   - clone-on-write: the caller's shared text objects are never mutated, so
  *     executor retries and internal model fallback re-derive the same payload
  *     instead of compounding the transform
+ *
+ * Ops run in pipeline order and each one sees the previous op's output. A
+ * block-insert op must therefore be listed AFTER any `replace_text` /
+ * `replace_regex` whose match appears in its own text — otherwise the inserted
+ * block is itself rewritten (or eaten) by the later op.
  *
  * Why this exists: Google slow-walks Antigravity requests whose system prompt
  * carries a literal third-party product name (e.g. "Hermes"), surfacing as a
@@ -30,6 +37,7 @@
 
 import { getSystemTransformsConfig } from "./systemTransforms.ts";
 import type { ProviderTransformsConfig, TransformOp } from "./systemTransforms.ts";
+import type { AppendSystemBlockOp, PrependSystemBlockOp } from "./ccBridgeTransforms.ts";
 
 /** Provider key used by the settings UI / config for this executor. */
 export const PROVIDER_ANTIGRAVITY = "antigravity";
@@ -136,6 +144,54 @@ function escapeRegex(str: string): string {
   return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
+/**
+ * Insert one text part at the head or tail of `systemInstruction.parts`.
+ *
+ * Idempotency matters here because the same pipeline runs again on every
+ * executor retry and again on an internal model fallback: without a guard the
+ * hint would be prepended/appended once per attempt and the payload would grow
+ * unbounded across a retry chain. Semantics mirror the Anthropic-shaped
+ * pipeline (`ccBridgeTransforms.ts` applyPrependSystemBlock /
+ * applyAppendSystemBlock): when `idempotencyKey` is set, any existing text part
+ * that *starts with* it suppresses the insert; otherwise an exact text match
+ * does.
+ *
+ * Returns true when a part was actually inserted.
+ */
+function insertSystemBlock(
+  request: Record<string, unknown>,
+  text: unknown,
+  idempotencyKey: unknown,
+  position: "prepend" | "append"
+): boolean {
+  if (typeof text !== "string" || text.length === 0) return false;
+  const systemInstruction = asRecord(request.systemInstruction);
+  // No system prompt in the envelope => nothing to insert into. Fabricating a
+  // `systemInstruction` here would change the request shape for a request that
+  // legitimately had none, so this stays a no-op.
+  if (!systemInstruction) return false;
+
+  // A `parts` field that exists but is not an array is malformed config/data;
+  // leave it alone rather than replacing it.
+  const existing = systemInstruction.parts;
+  if (existing !== undefined && !Array.isArray(existing)) return false;
+  const parts: unknown[] = Array.isArray(existing) ? existing : [];
+
+  const key =
+    typeof idempotencyKey === "string" && idempotencyKey.length > 0 ? idempotencyKey : null;
+  const alreadyPresent = parts.some((part) => {
+    const holder = asRecord(part) as TextHolder | null;
+    if (!holder || typeof holder.text !== "string") return false;
+    return key ? holder.text.startsWith(key) : holder.text === text;
+  });
+  if (alreadyPresent) return false;
+
+  const block = { text };
+  const next = position === "prepend" ? [block, ...parts] : [...parts, block];
+  request.systemInstruction = { ...systemInstruction, parts: next };
+  return true;
+}
+
 const ZWJ = "\u200d";
 
 /** Mirrors the base DSL's ZWJ insertion (kept for config parity; ineffective upstream). */
@@ -229,6 +285,27 @@ export function applyAntigravitySystemTransforms(
 
   for (const op of providerConfig.pipeline) {
     if (!op || typeof op !== "object") continue;
+
+    // Block-insert ops do not transform text, they add one. Handled before
+    // buildTextTransform() so they are not mistaken for the structural no-ops
+    // that still fall through to `default: return null` (paragraph drops,
+    // billing injection).
+    if (op.kind === "prepend_system_block" || op.kind === "append_system_block") {
+      const blockOp = op as PrependSystemBlockOp | AppendSystemBlockOp;
+      try {
+        const inserted = insertSystemBlock(
+          request,
+          blockOp.text,
+          blockOp.idempotencyKey,
+          op.kind === "prepend_system_block" ? "prepend" : "append"
+        );
+        if (inserted) result.appliedOpKinds.push(op.kind);
+      } catch {
+        continue;
+      }
+      continue;
+    }
+
     const transform = buildTextTransform(op);
     if (!transform) continue;
     const selection = resolveTargets(op);

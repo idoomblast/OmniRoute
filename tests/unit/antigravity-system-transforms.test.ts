@@ -235,10 +235,11 @@ test("missing provider entry is a strict no-op", () => {
   assert.equal(JSON.stringify(req), before);
 });
 
-test("structural ops are ignored instead of corrupting the Gemini envelope", () => {
+test("structural ops that cannot address the Gemini envelope are still ignored", () => {
   enableAntigravity([
-    { kind: "prepend_system_block", text: "billing" },
     { kind: "drop_paragraph_if_contains", needles: ["Hermes"] },
+    { kind: "drop_paragraph_if_starts_with", prefixes: ["You are Hermes Agent"] },
+    { kind: "drop_block_if_contains", needles: ["Hermes"] },
   ]);
   const req = geminiRequest("You are Hermes Agent");
   const before = JSON.stringify(req);
@@ -247,6 +248,188 @@ test("structural ops are ignored instead of corrupting the Gemini envelope", () 
 
   assert.deepEqual(result.appliedOpKinds, []);
   assert.equal(JSON.stringify(req), before);
+});
+
+test("append_system_block adds one trailing part and leaves the original intact", () => {
+  enableAntigravity([{ kind: "append_system_block", text: "appended hint" }]);
+  const req = geminiRequest("You are Hermes Agent");
+
+  const result = applyAntigravitySystemTransforms(req);
+
+  assert.deepEqual(result.appliedOpKinds, ["append_system_block"]);
+  assert.equal(req.systemInstruction.parts.length, 2);
+  assert.equal(req.systemInstruction.parts[0].text, "You are Hermes Agent");
+  assert.equal(req.systemInstruction.parts[1].text, "appended hint");
+});
+
+test("prepend_system_block adds one leading part", () => {
+  enableAntigravity([{ kind: "prepend_system_block", text: "prepended hint" }]);
+  const req = geminiRequest("You are Hermes Agent");
+
+  const result = applyAntigravitySystemTransforms(req);
+
+  assert.deepEqual(result.appliedOpKinds, ["prepend_system_block"]);
+  assert.equal(req.systemInstruction.parts.length, 2);
+  assert.equal(req.systemInstruction.parts[0].text, "prepended hint");
+  assert.equal(req.systemInstruction.parts[1].text, "You are Hermes Agent");
+});
+
+test("append after replace survives verbatim; append before replace gets rewritten", () => {
+  const hint = "the string h3rm3s stands for the real spelling";
+  const replaceOps = [
+    { kind: "replace_text", match: "hermes", replacement: "h3rm3s", allOccurrences: true },
+    { kind: "replace_text", match: "Hermes", replacement: "h3rm3s", allOccurrences: true },
+  ];
+
+  // Ordered after the replacements: the hint is inserted last, so it is never
+  // read back through a later op.
+  enableAntigravity([...replaceOps, { kind: "append_system_block", text: hint }]);
+  const afterReq = geminiRequest("You are Hermes Agent");
+  applyAntigravitySystemTransforms(afterReq);
+  assert.equal(afterReq.systemInstruction.parts[1].text, hint);
+
+  // Ordered before them: the inserted block is pipeline input for the ops that
+  // follow, so its own "hermes" is rewritten in place.
+  enableAntigravity([{ kind: "append_system_block", text: "note: hermes here" }, ...replaceOps]);
+  const beforeReq = geminiRequest("You are Hermes Agent");
+  applyAntigravitySystemTransforms(beforeReq);
+  assert.equal(beforeReq.systemInstruction.parts[1].text, "note: h3rm3s here");
+});
+
+test("repeated attempts do not stack the inserted block (idempotency)", () => {
+  enableAntigravity([{ kind: "append_system_block", text: "stable hint" }]);
+  const input = geminiRequest("You are Hermes Agent");
+
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const attemptReq = {
+      ...input,
+      systemInstruction: { ...input.systemInstruction },
+    } as GeminiRequest;
+    applyAntigravitySystemTransforms(attemptReq);
+    assert.equal(attemptReq.systemInstruction.parts.length, 2, "one insert, not one per attempt");
+  }
+  assert.equal(input.systemInstruction.parts.length, 1, "caller request must stay untouched");
+});
+
+test("idempotencyKey suppresses the insert when a block already starts with it", () => {
+  enableAntigravity([
+    { kind: "append_system_block", text: "HINT: h3rm3s means hermes", idempotencyKey: "HINT:" },
+  ]);
+  const req = geminiRequest("You are Hermes Agent");
+  req.systemInstruction.parts.push({ text: "HINT: already there from the client" });
+
+  const result = applyAntigravitySystemTransforms(req);
+
+  assert.deepEqual(result.appliedOpKinds, []);
+  assert.equal(req.systemInstruction.parts.length, 2);
+});
+
+test("empty or non-string block text inserts nothing", () => {
+  enableAntigravity([
+    { kind: "append_system_block", text: "" },
+    { kind: "prepend_system_block", text: { toString: null } },
+    { kind: "append_system_block" },
+  ]);
+  const req = geminiRequest("You are Hermes Agent");
+  const before = JSON.stringify(req);
+
+  const result = applyAntigravitySystemTransforms(req);
+
+  assert.deepEqual(result.appliedOpKinds, []);
+  assert.equal(JSON.stringify(req), before);
+});
+
+test("a request without systemInstruction stays a no-op", () => {
+  enableAntigravity([{ kind: "append_system_block", text: "hint" }]);
+  const req: Record<string, unknown> = {
+    contents: [{ role: "user", parts: [{ text: "hi" }] }],
+  };
+  const before = JSON.stringify(req);
+
+  const result = applyAntigravitySystemTransforms(req);
+
+  assert.deepEqual(result.appliedOpKinds, []);
+  assert.equal(JSON.stringify(req), before, "request shape must not be invented");
+});
+
+test("a non-array parts field is left alone instead of being replaced", () => {
+  enableAntigravity([{ kind: "append_system_block", text: "hint" }]);
+  const req: Record<string, unknown> = { systemInstruction: { parts: "not-an-array" } };
+  const before = JSON.stringify(req);
+
+  const result = applyAntigravitySystemTransforms(req);
+
+  assert.deepEqual(result.appliedOpKinds, []);
+  assert.equal(JSON.stringify(req), before);
+});
+
+test("an inserted block does not disturb the conversation contents", () => {
+  enableAntigravity([{ kind: "append_system_block", text: "hint" }]);
+  const req = geminiRequest("You are Hermes Agent", "please inspect Hermes source");
+  const originalContents = req.contents;
+
+  applyAntigravitySystemTransforms(req);
+
+  assert.equal(req.contents, originalContents, "contents must keep identity");
+  assert.equal(req.contents[0].parts[0].text, "please inspect Hermes source");
+});
+
+test("schema-parsed prepend and append ops reach the bridge", () => {
+  const parsed = updateSettingsSchema.parse({
+    systemTransforms: {
+      providers: {
+        [PROVIDER_ANTIGRAVITY]: {
+          enabled: true,
+          pipeline: [
+            { kind: "prepend_system_block", text: "PRE", idempotencyKey: "PRE" },
+            { kind: "append_system_block", text: "POST", idempotencyKey: "POST" },
+          ],
+        },
+      },
+    },
+  });
+  setSystemTransformsConfig(parsed.systemTransforms);
+
+  const req = geminiRequest("You are Hermes Agent");
+  applyAntigravitySystemTransforms(req);
+
+  assert.equal(req.systemInstruction.parts.length, 3);
+  assert.equal(req.systemInstruction.parts[0].text, "PRE");
+  assert.equal(req.systemInstruction.parts[1].text, "You are Hermes Agent");
+  assert.equal(req.systemInstruction.parts[2].text, "POST");
+});
+
+test("append_system_block survives the executor retry boundary", async () => {
+  enableAntigravity([{ kind: "append_system_block", text: "stable hint" }]);
+  const executor = new AntigravityExecutor();
+  const body = {
+    model: "gemini-3.8-flash-high",
+    request: {
+      contents: [{ role: "user", parts: [{ text: "hi" }] }],
+      systemInstruction: { role: "system", parts: [{ text: "You are Hermes Agent" }] },
+    },
+  };
+  const credentials = { projectId: "review" } as Parameters<
+    AntigravityExecutor["transformRequest"]
+  >[3];
+
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const result = await executor.transformRequest(
+      "gemini-3.8-flash-high",
+      body,
+      false,
+      credentials
+    );
+    assert.ok(!(result instanceof Response), "transformRequest must not error");
+    const envelope = result as unknown as {
+      request: { systemInstruction: { parts: Array<{ text: string }> } };
+    };
+    assert.deepEqual(
+      envelope.request.systemInstruction.parts.map((p) => p.text),
+      ["You are Hermes Agent", "stable hint"]
+    );
+  }
+  assert.equal(body.request.systemInstruction.parts.length, 1, "caller body must stay untouched");
 });
 
 test("malformed config entries are skipped without throwing", () => {
