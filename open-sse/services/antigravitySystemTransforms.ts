@@ -145,74 +145,37 @@ function escapeRegex(str: string): string {
 }
 
 /**
- * Elements of the configured pipeline that rewrite plain text. Block-insert and
- * structural ops are excluded: they address a `parts` array, not a string.
- */
-function collectTextTransforms(pipeline: unknown[]): Array<(text: string) => string> {
-  const transforms: Array<(text: string) => string> = [];
-  for (const raw of pipeline) {
-    if (!raw || typeof raw !== "object") continue;
-    const op = raw as TransformOp;
-    const transform = buildTextTransform(op);
-    if (!transform) continue;
-    // Only system-targeted ops can reach a block inserted into
-    // `systemInstruction`; a messages-only op must not influence recognition.
-    if (!resolveTargets(op).system) continue;
-    transforms.push(transform);
-  }
-  return transforms;
-}
-
-/**
- * Every shape a string can take as it travels through the pipeline.
- *
- * Recognition cannot rely on the literal inserted text alone. Ops are applied
- * sequentially over the whole `parts` array, so a block inserted on one pass is
- * rewritten by any `replace_text` that runs after it, and gets rewritten again
- * by the earlier ops on every later pass. After the first pass the block holds
- * the pipeline's fixed-point form of the text, not the text itself, so matching
- * only the literal would insert a second copy. Enumerating the intermediate
- * forms keeps a replay convergent.
- */
-function projectTextVariants(
-  seed: string,
-  transforms: Array<(text: string) => string>,
-  passes = 4
-): string[] {
-  const seen = new Set<string>([seed]);
-  let current = seed;
-  for (let pass = 0; pass < passes; pass += 1) {
-    let next = current;
-    for (const transform of transforms) next = transform(next);
-    if (next === current) break;
-    seen.add(next);
-    current = next;
-  }
-  return [...seen];
-}
-
-/**
  * Insert one text part at the head or tail of `systemInstruction.parts`.
  *
- * Idempotency matters here because the same pipeline runs again on every
- * executor retry and again on an internal model fallback: without a guard the
- * hint would be prepended/appended once per attempt and the payload would grow
- * unbounded across a retry chain.
+ * Semantics are **exact parity** with the Anthropic-shaped pipeline
+ * (`ccBridgeTransforms.ts`), including its quirks:
  *
- * Semantics are parity with the Anthropic-shaped pipeline
- * (`ccBridgeTransforms.ts`), including its intentional asymmetry:
- *
- * | `idempotencyKey` | prepend                       | append                    |
- * | ---------------- | ----------------------------- | ------------------------- |
- * | non-empty string | `startsWith(key)`             | `startsWith(key)`         |
+ * | `idempotencyKey` | prepend                        | append                    |
+ * | ---------------- | ------------------------------ | ------------------------- |
+ * | non-empty string | `startsWith(key)`              | `startsWith(key)`         |
  * | empty string     | `startsWith("")` => suppressed | falls back to exact match |
- * | absent           | `startsWith(text)`            | exact match               |
+ * | absent           | `startsWith(text)`             | exact match               |
  *
- * The empty-string row is inherited from the reference implementation, not
- * chosen here: `applyPrependSystemBlock` uses `??` (empty string is a value, so
- * every block matches) while `applyAppendSystemBlock` uses `?` (empty string is
- * falsy, so it degrades to equality). Reproducing it keeps a pipeline that is
- * moved between providers behaving identically.
+ * The empty-string row is inherited, not chosen here: `applyPrependSystemBlock`
+ * uses `??` (an empty key is a value, so every block matches) while
+ * `applyAppendSystemBlock` uses `?` (an empty key is falsy, so it degrades to
+ * equality). Reproducing it keeps a pipeline that is moved between providers
+ * behaving identically.
+ *
+ * Recognition compares only what is on the wire right now, at this point in the
+ * pipeline. It deliberately does NOT try to recognise a block that an earlier
+ * pass already inserted and a later `replace_text` has since rewritten:
+ * predicting that shape means guessing which rewrites have already run, and a
+ * guess either misses (stacking) or suppresses a legitimate insert on a fresh
+ * request (the reviewer's `omega` case). The reference implementation has the
+ * same property, so the two bridges agree by construction.
+ *
+ * Replay is safe regardless, because there is no replay on the request path:
+ * `AntigravityExecutor.transformRequest()` rebuilds the envelope from the
+ * caller's body on every retry attempt, and the credits retry reuses that
+ * already-transformed body without re-running the pipeline. The idempotency
+ * check exists to keep a *boundary* to parity with the generic DSL, not to
+ * survive an in-place second application.
  *
  * A supplied `idempotencyKey` that is not a string is malformed config, and
  * malformed config must skip its own op rather than silently running without a
@@ -220,15 +183,19 @@ function projectTextVariants(
  */
 function insertSystemBlock(
   request: Record<string, unknown>,
-  text: unknown,
-  idempotencyKey: unknown,
-  position: "prepend" | "append",
-  transforms: Array<(text: string) => string>
+  blockOp: PrependSystemBlockOp | AppendSystemBlockOp,
+  position: "prepend" | "append"
 ): boolean {
+  const text = blockOp.text;
   if (typeof text !== "string" || text.length === 0) return false;
-  // A present but non-string key is malformed; skipping the op is the only
-  // option that neither invents a guard nor inserts unguarded.
-  if (idempotencyKey !== undefined && typeof idempotencyKey !== "string") return false;
+  // A supplied key that is not a string is malformed config; skipping this op is
+  // the only option that neither invents a guard nor inserts unguarded. Presence
+  // is checked on the op object, not on the value: an own `idempotencyKey:
+  // undefined` is still a supplied field for runtime callers, even though JSON
+  // transport would drop it.
+  const hasKey = "idempotencyKey" in blockOp;
+  const idempotencyKey = blockOp.idempotencyKey;
+  if (hasKey && typeof idempotencyKey !== "string") return false;
 
   const systemInstruction = asRecord(request.systemInstruction);
   // No system prompt in the envelope => nothing to insert into. Fabricating a
@@ -249,9 +216,7 @@ function insertSystemBlock(
   const keyed = typeof idempotencyKey === "string";
   // Prepend treats an empty key as a real prefix (`??`), append as absent (`?`).
   const useKey = keyed && (position === "prepend" || idempotencyKey.length > 0);
-  const markers = useKey
-    ? projectTextVariants(idempotencyKey as string, transforms)
-    : projectTextVariants(text, transforms);
+  const needle = useKey ? (idempotencyKey as string) : text;
   // Prepend's fallback is a prefix test; append's is exact equality.
   const usePrefix = useKey || position === "prepend";
 
@@ -259,9 +224,7 @@ function insertSystemBlock(
     const holder = asRecord(part) as TextHolder | null;
     const partText = holder?.text;
     if (typeof partText !== "string") return false;
-    return usePrefix
-      ? markers.some((marker) => partText.startsWith(marker))
-      : markers.includes(partText);
+    return usePrefix ? partText.startsWith(needle) : partText === needle;
   });
   if (alreadyPresent) return false;
 
@@ -362,10 +325,6 @@ export function applyAntigravitySystemTransforms(
   if (!providerConfig || !providerConfig.enabled) return result;
   if (!Array.isArray(providerConfig.pipeline)) return result;
 
-  // Hoisted: every block-insert op needs the same set, and rebuilding it per op
-  // would be quadratic in pipeline length.
-  const textTransforms = collectTextTransforms(providerConfig.pipeline);
-
   for (const op of providerConfig.pipeline) {
     if (!op || typeof op !== "object") continue;
 
@@ -378,10 +337,8 @@ export function applyAntigravitySystemTransforms(
       try {
         const inserted = insertSystemBlock(
           request,
-          blockOp.text,
-          blockOp.idempotencyKey,
-          op.kind === "prepend_system_block" ? "prepend" : "append",
-          textTransforms
+          blockOp,
+          op.kind === "prepend_system_block" ? "prepend" : "append"
         );
         if (inserted) result.appliedOpKinds.push(op.kind);
       } catch {
