@@ -15,6 +15,7 @@ import {
   applyAntigravitySystemTransforms,
   PROVIDER_ANTIGRAVITY,
 } from "../../open-sse/services/antigravitySystemTransforms.ts";
+import { applyCcBridgeTransformPipeline } from "../../open-sse/services/ccBridgeTransforms.ts";
 import { AntigravityExecutor } from "../../open-sse/executors/antigravity.ts";
 import {
   resetSystemTransformsConfig,
@@ -329,24 +330,20 @@ test("replay recognition matches ccBridge: literal text only, no projection", ()
   }
 });
 
-test("a rewrite before an insert never runs against the new block's recognition", () => {
-  // A rule that precedes the insert must not be applied to the inserted block.
-  // A projected implementation ran every rewrite against generated recognition
-  // strings on the request path, doubling synthetic work per pass.
+test("a rewrite that precedes an insert never touches the inserted block", () => {
+  // A projected implementation ran every configured rewrite against generated
+  // recognition strings on the request path. The sentinel matches the rule
+  // EXACTLY, so speculative evaluation would visibly corrupt it.
   enableAntigravity([
-    { kind: "replace_text", match: "Hermes", replacement: "H3rm3s", allOccurrences: true },
-    { kind: "append_system_block", text: "note: hermes here" },
+    { kind: "replace_regex", pattern: "SENTINEL", replacement: "PWNED", flags: "gu" },
+    { kind: "append_system_block", text: "SENTINEL hint" },
   ]);
   const req = geminiRequest("You are Hermes Agent");
   const result = applyAntigravitySystemTransforms(req);
 
-  assert.deepEqual(result.appliedOpKinds, ["replace_text", "append_system_block"]);
-  assert.equal(
-    req.systemInstruction.parts[0].text,
-    "You are H3rm3s Agent",
-    "rewrite hits the original"
-  );
-  assert.equal(req.systemInstruction.parts[1].text, "note: hermes here", "insert stays verbatim");
+  assert.deepEqual(result.appliedOpKinds, ["append_system_block"]);
+  // The rule ran before the insert, so the inserted text must be verbatim.
+  assert.equal(req.systemInstruction.parts.at(-1)?.text, "SENTINEL hint");
 });
 
 test("a non-string idempotencyKey skips its own op but not later ops", () => {
@@ -374,6 +371,35 @@ test("an own idempotencyKey: undefined is treated as supplied, not absent", () =
 
   assert.deepEqual(applyAntigravitySystemTransforms(req).appliedOpKinds, []);
   assert.equal(req.systemInstruction.parts.length, 1);
+});
+
+test("an own parts: undefined is left alone for both insert kinds", () => {
+  // `parts` presence is checked on the property, not the value. An own
+  // `parts: undefined` is a present non-array and must not be overwritten.
+  // JSON transport would drop the field, so this only matters for in-process
+  // callers — which is exactly where the executor lives.
+  for (const kind of ["prepend_system_block", "append_system_block"] as const) {
+    enableAntigravity([{ kind, text: "marker" }]);
+    const req: Record<string, unknown> = {
+      systemInstruction: { role: "system", parts: undefined },
+    };
+
+    const result = applyAntigravitySystemTransforms(req);
+
+    assert.deepEqual(result.appliedOpKinds, [], `${kind}: must not insert`);
+    const sys = req.systemInstruction as Record<string, unknown>;
+    assert.ok("parts" in sys, `${kind}: property must survive`);
+    assert.equal(sys.parts, undefined, `${kind}: value must not be replaced`);
+  }
+
+  // Omitted parts is a different case and MUST still insert.
+  enableAntigravity([{ kind: "append_system_block", text: "marker" }]);
+  const omitted: Record<string, unknown> = { systemInstruction: { role: "system" } };
+  const res = applyAntigravitySystemTransforms(omitted);
+  assert.deepEqual(res.appliedOpKinds, ["append_system_block"], "omitted parts still inserts");
+  assert.deepEqual((omitted.systemInstruction as Record<string, unknown>).parts, [
+    { text: "marker" },
+  ]);
 });
 
 test("an array-valued systemInstruction is left untouched", () => {
@@ -422,6 +448,64 @@ test("prepend and append dedup match the ccBridge reference exactly", () => {
   assert.deepEqual(applyAntigravitySystemTransforms(appendSuper).appliedOpKinds, [
     "append_system_block",
   ]);
+});
+
+test("differential parity against the real ccBridge pipeline", () => {
+  // The hand-written expectations above can drift from the reference. This one
+  // calls the real exported ccBridge pipeline and compares the resulting blocks,
+  // so a divergence in either bridge fails here.
+  //
+  // Known, documented difference: the CC bridge filters empty text blocks as
+  // post-processing (`applyCcBridgeTransformPipeline`); the Gemini envelope has
+  // no such step, so empty blocks are dropped on the CC side before comparing.
+  const blockText = "alpha note";
+  const keys: Array<string | undefined> = [undefined, "", "HINT:", "alpha", "zzz"];
+  const existingPool = [
+    "alpha note",
+    "alpha note with suffix",
+    "unrelated",
+    "HINT: x",
+    "omega",
+    "αLPHA NOTE",
+  ];
+  const kinds = ["prepend_system_block", "append_system_block"] as const;
+
+  let cases = 0;
+  for (const kind of kinds) {
+    for (const key of keys) {
+      for (const existing of existingPool) {
+        const op: Record<string, unknown> = { kind, text: blockText };
+        if (key !== undefined) op.idempotencyKey = key;
+
+        enableAntigravity([op]);
+        const agReq = geminiRequest("You are X");
+        agReq.systemInstruction.parts.push({ text: existing });
+        applyAntigravitySystemTransforms(agReq);
+        const agTexts = agReq.systemInstruction.parts
+          .map((p) => p.text)
+          .filter((t) => typeof t === "string" && t.length > 0);
+
+        const ccBody = {
+          system: [
+            { type: "text", text: "You are X" },
+            { type: "text", text: existing },
+          ],
+        } as unknown as Parameters<typeof applyCcBridgeTransformPipeline>[0];
+        applyCcBridgeTransformPipeline(ccBody, { enabled: true, pipeline: [op] } as never);
+        const ccTexts = (ccBody.system as Array<{ text?: string }>)
+          .map((b) => b.text)
+          .filter((t): t is string => typeof t === "string" && t.length > 0);
+
+        assert.deepEqual(
+          agTexts,
+          ccTexts,
+          `${kind} key=${JSON.stringify(key)} existing=${JSON.stringify(existing)}`
+        );
+        cases += 1;
+      }
+    }
+  }
+  assert.equal(cases, kinds.length * keys.length * existingPool.length);
 });
 
 test("idempotencyKey suppresses the insert when a block already starts with it", () => {

@@ -207,10 +207,14 @@ function insertSystemBlock(
   // object would silently convert the field's type — leave it alone.
   if (Array.isArray(systemInstruction)) return false;
 
-  // A `parts` field that exists but is not an array is malformed config/data;
-  // leave it alone rather than replacing it.
+  // A `parts` field that is present but not an array is malformed config/data;
+  // leave it alone rather than replacing it. Presence is checked on the
+  // property, not on the value: an own `parts: undefined` is a present
+  // non-array and must not be overwritten, even though JSON transport would
+  // drop it.
+  const hasParts = "parts" in systemInstruction;
   const existing = systemInstruction.parts;
-  if (existing !== undefined && !Array.isArray(existing)) return false;
+  if (hasParts && !Array.isArray(existing)) return false;
   const parts: unknown[] = Array.isArray(existing) ? existing : [];
 
   const keyed = typeof idempotencyKey === "string";
