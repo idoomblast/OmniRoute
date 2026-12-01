@@ -145,31 +145,100 @@ function escapeRegex(str: string): string {
 }
 
 /**
+ * Elements of the configured pipeline that rewrite plain text. Block-insert and
+ * structural ops are excluded: they address a `parts` array, not a string.
+ */
+function collectTextTransforms(pipeline: unknown[]): Array<(text: string) => string> {
+  const transforms: Array<(text: string) => string> = [];
+  for (const raw of pipeline) {
+    if (!raw || typeof raw !== "object") continue;
+    const op = raw as TransformOp;
+    const transform = buildTextTransform(op);
+    if (!transform) continue;
+    // Only system-targeted ops can reach a block inserted into
+    // `systemInstruction`; a messages-only op must not influence recognition.
+    if (!resolveTargets(op).system) continue;
+    transforms.push(transform);
+  }
+  return transforms;
+}
+
+/**
+ * Every shape a string can take as it travels through the pipeline.
+ *
+ * Recognition cannot rely on the literal inserted text alone. Ops are applied
+ * sequentially over the whole `parts` array, so a block inserted on one pass is
+ * rewritten by any `replace_text` that runs after it, and gets rewritten again
+ * by the earlier ops on every later pass. After the first pass the block holds
+ * the pipeline's fixed-point form of the text, not the text itself, so matching
+ * only the literal would insert a second copy. Enumerating the intermediate
+ * forms keeps a replay convergent.
+ */
+function projectTextVariants(
+  seed: string,
+  transforms: Array<(text: string) => string>,
+  passes = 4
+): string[] {
+  const seen = new Set<string>([seed]);
+  let current = seed;
+  for (let pass = 0; pass < passes; pass += 1) {
+    let next = current;
+    for (const transform of transforms) next = transform(next);
+    if (next === current) break;
+    seen.add(next);
+    current = next;
+  }
+  return [...seen];
+}
+
+/**
  * Insert one text part at the head or tail of `systemInstruction.parts`.
  *
  * Idempotency matters here because the same pipeline runs again on every
  * executor retry and again on an internal model fallback: without a guard the
  * hint would be prepended/appended once per attempt and the payload would grow
- * unbounded across a retry chain. Semantics mirror the Anthropic-shaped
- * pipeline (`ccBridgeTransforms.ts` applyPrependSystemBlock /
- * applyAppendSystemBlock): when `idempotencyKey` is set, any existing text part
- * that *starts with* it suppresses the insert; otherwise an exact text match
- * does.
+ * unbounded across a retry chain.
  *
- * Returns true when a part was actually inserted.
+ * Semantics are parity with the Anthropic-shaped pipeline
+ * (`ccBridgeTransforms.ts`), including its intentional asymmetry:
+ *
+ * | `idempotencyKey` | prepend                       | append                    |
+ * | ---------------- | ----------------------------- | ------------------------- |
+ * | non-empty string | `startsWith(key)`             | `startsWith(key)`         |
+ * | empty string     | `startsWith("")` => suppressed | falls back to exact match |
+ * | absent           | `startsWith(text)`            | exact match               |
+ *
+ * The empty-string row is inherited from the reference implementation, not
+ * chosen here: `applyPrependSystemBlock` uses `??` (empty string is a value, so
+ * every block matches) while `applyAppendSystemBlock` uses `?` (empty string is
+ * falsy, so it degrades to equality). Reproducing it keeps a pipeline that is
+ * moved between providers behaving identically.
+ *
+ * A supplied `idempotencyKey` that is not a string is malformed config, and
+ * malformed config must skip its own op rather than silently running without a
+ * guard. Returns true when a part was actually inserted.
  */
 function insertSystemBlock(
   request: Record<string, unknown>,
   text: unknown,
   idempotencyKey: unknown,
-  position: "prepend" | "append"
+  position: "prepend" | "append",
+  transforms: Array<(text: string) => string>
 ): boolean {
   if (typeof text !== "string" || text.length === 0) return false;
+  // A present but non-string key is malformed; skipping the op is the only
+  // option that neither invents a guard nor inserts unguarded.
+  if (idempotencyKey !== undefined && typeof idempotencyKey !== "string") return false;
+
   const systemInstruction = asRecord(request.systemInstruction);
   // No system prompt in the envelope => nothing to insert into. Fabricating a
   // `systemInstruction` here would change the request shape for a request that
   // legitimately had none, so this stays a no-op.
   if (!systemInstruction) return false;
+  // `asRecord` accepts any object, arrays included. An array-valued
+  // `systemInstruction` is not a Gemini envelope, and spreading it into an
+  // object would silently convert the field's type — leave it alone.
+  if (Array.isArray(systemInstruction)) return false;
 
   // A `parts` field that exists but is not an array is malformed config/data;
   // leave it alone rather than replacing it.
@@ -177,12 +246,22 @@ function insertSystemBlock(
   if (existing !== undefined && !Array.isArray(existing)) return false;
   const parts: unknown[] = Array.isArray(existing) ? existing : [];
 
-  const key =
-    typeof idempotencyKey === "string" && idempotencyKey.length > 0 ? idempotencyKey : null;
+  const keyed = typeof idempotencyKey === "string";
+  // Prepend treats an empty key as a real prefix (`??`), append as absent (`?`).
+  const useKey = keyed && (position === "prepend" || idempotencyKey.length > 0);
+  const markers = useKey
+    ? projectTextVariants(idempotencyKey as string, transforms)
+    : projectTextVariants(text, transforms);
+  // Prepend's fallback is a prefix test; append's is exact equality.
+  const usePrefix = useKey || position === "prepend";
+
   const alreadyPresent = parts.some((part) => {
     const holder = asRecord(part) as TextHolder | null;
-    if (!holder || typeof holder.text !== "string") return false;
-    return key ? holder.text.startsWith(key) : holder.text === text;
+    const partText = holder?.text;
+    if (typeof partText !== "string") return false;
+    return usePrefix
+      ? markers.some((marker) => partText.startsWith(marker))
+      : markers.includes(partText);
   });
   if (alreadyPresent) return false;
 
@@ -283,6 +362,10 @@ export function applyAntigravitySystemTransforms(
   if (!providerConfig || !providerConfig.enabled) return result;
   if (!Array.isArray(providerConfig.pipeline)) return result;
 
+  // Hoisted: every block-insert op needs the same set, and rebuilding it per op
+  // would be quadratic in pipeline length.
+  const textTransforms = collectTextTransforms(providerConfig.pipeline);
+
   for (const op of providerConfig.pipeline) {
     if (!op || typeof op !== "object") continue;
 
@@ -297,7 +380,8 @@ export function applyAntigravitySystemTransforms(
           request,
           blockOp.text,
           blockOp.idempotencyKey,
-          op.kind === "prepend_system_block" ? "prepend" : "append"
+          op.kind === "prepend_system_block" ? "prepend" : "append",
+          textTransforms
         );
         if (inserted) result.appliedOpKinds.push(op.kind);
       } catch {

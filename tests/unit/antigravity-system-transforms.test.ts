@@ -275,14 +275,17 @@ test("prepend_system_block adds one leading part", () => {
 });
 
 test("append after replace survives verbatim; append before replace gets rewritten", () => {
-  const hint = "the string h3rm3s stands for the real spelling";
+  // The SAME block text in both orders: otherwise an implementation that always
+  // hoisted insertion ahead of the replacement would still satisfy both halves
+  // and the assertion could not detect the reordering it claims to pin.
+  const hint = "note: hermes here";
   const replaceOps = [
     { kind: "replace_text", match: "hermes", replacement: "h3rm3s", allOccurrences: true },
-    { kind: "replace_text", match: "Hermes", replacement: "h3rm3s", allOccurrences: true },
+    { kind: "replace_text", match: "Hermes", replacement: "H3rm3s", allOccurrences: true },
   ];
 
   // Ordered after the replacements: the hint is inserted last, so it is never
-  // read back through a later op.
+  // read back through a later op and keeps its literal text.
   enableAntigravity([...replaceOps, { kind: "append_system_block", text: hint }]);
   const afterReq = geminiRequest("You are Hermes Agent");
   applyAntigravitySystemTransforms(afterReq);
@@ -290,25 +293,122 @@ test("append after replace survives verbatim; append before replace gets rewritt
 
   // Ordered before them: the inserted block is pipeline input for the ops that
   // follow, so its own "hermes" is rewritten in place.
-  enableAntigravity([{ kind: "append_system_block", text: "note: hermes here" }, ...replaceOps]);
+  enableAntigravity([{ kind: "append_system_block", text: hint }, ...replaceOps]);
   const beforeReq = geminiRequest("You are Hermes Agent");
   applyAntigravitySystemTransforms(beforeReq);
   assert.equal(beforeReq.systemInstruction.parts[1].text, "note: h3rm3s here");
 });
 
-test("repeated attempts do not stack the inserted block (idempotency)", () => {
+test("replaying the pipeline on the SAME request does not stack the block", () => {
+  // The old version of this test built a fresh object from the pristine input on
+  // every attempt, so it only proved clone-on-write — an implementation that
+  // inserted on every call would still have passed. The contract is that a
+  // second application of the same pipeline to the same request converges.
   enableAntigravity([{ kind: "append_system_block", text: "stable hint" }]);
-  const input = geminiRequest("You are Hermes Agent");
+  const req = geminiRequest("You are Hermes Agent");
 
-  for (let attempt = 0; attempt < 3; attempt += 1) {
-    const attemptReq = {
-      ...input,
-      systemInstruction: { ...input.systemInstruction },
-    } as GeminiRequest;
-    applyAntigravitySystemTransforms(attemptReq);
-    assert.equal(attemptReq.systemInstruction.parts.length, 2, "one insert, not one per attempt");
+  for (let pass = 0; pass < 4; pass += 1) {
+    applyAntigravitySystemTransforms(req);
+    assert.equal(
+      req.systemInstruction.parts.length,
+      2,
+      `pass ${pass}: one insert, not one per pass`
+    );
   }
-  assert.equal(input.systemInstruction.parts.length, 1, "caller request must stay untouched");
+  assert.equal(req.systemInstruction.parts[1].text, "stable hint");
+});
+
+test("replay converges even when a later replace_text rewrites the inserted block", () => {
+  // Recognition cannot be a literal match here: after the first pass the block
+  // holds the rewritten form, not the configured text.
+  enableAntigravity([
+    { kind: "append_system_block", text: "note: hermes here" },
+    { kind: "replace_text", match: "hermes", replacement: "h3rm3s", allOccurrences: true },
+  ]);
+  const req = geminiRequest("You are Hermes Agent");
+
+  for (let pass = 0; pass < 4; pass += 1) {
+    applyAntigravitySystemTransforms(req);
+    assert.equal(req.systemInstruction.parts.length, 2, `pass ${pass}: must not stack`);
+  }
+  assert.equal(req.systemInstruction.parts[1].text, "note: h3rm3s here");
+});
+
+test("replay converges for prepend with a leading replacement", () => {
+  enableAntigravity([
+    { kind: "prepend_system_block", text: "note: hermes here" },
+    { kind: "replace_text", match: "hermes", replacement: "h3rm3s", allOccurrences: true },
+  ]);
+  const req = geminiRequest("You are Hermes Agent");
+
+  for (let pass = 0; pass < 4; pass += 1) {
+    applyAntigravitySystemTransforms(req);
+    assert.equal(req.systemInstruction.parts.length, 2, `pass ${pass}: must not stack`);
+  }
+  assert.equal(req.systemInstruction.parts[0].text, "note: h3rm3s here");
+});
+
+test("a non-string idempotencyKey skips its own op but not later ops", () => {
+  // Malformed config must skip the offending op rather than run it unguarded.
+  enableAntigravity([
+    { kind: "append_system_block", text: "malformed key hint", idempotencyKey: 42 },
+    { kind: "append_system_block", text: "valid later op" },
+  ]);
+  const req = geminiRequest("You are Hermes Agent");
+
+  const result = applyAntigravitySystemTransforms(req);
+
+  assert.deepEqual(result.appliedOpKinds, ["append_system_block"]);
+  assert.equal(req.systemInstruction.parts.length, 2);
+  assert.equal(req.systemInstruction.parts[1].text, "valid later op");
+});
+
+test("an array-valued systemInstruction is left untouched", () => {
+  enableAntigravity([{ kind: "append_system_block", text: "hint" }]);
+  const req: Record<string, unknown> = { systemInstruction: [{ text: "a" }], contents: [] };
+
+  const result = applyAntigravitySystemTransforms(req);
+
+  assert.deepEqual(result.appliedOpKinds, []);
+  assert.ok(Array.isArray(req.systemInstruction), "field type must not be converted");
+});
+
+test("prepend and append dedup match the ccBridge reference exactly", () => {
+  // Parity table from ccBridgeTransforms.ts: prepend treats an absent key as
+  // `startsWith(text)` and an explicit empty key as `startsWith("")`; append
+  // treats both as exact equality. A pipeline moved between providers must
+  // behave the same, quirks included.
+  const blockText = "alpha note";
+
+  // prepend, no key: an existing superstring suppresses the insert.
+  enableAntigravity([{ kind: "prepend_system_block", text: blockText }]);
+  const superstring = geminiRequest("You are X");
+  superstring.systemInstruction.parts.push({ text: "alpha note with suffix" });
+  assert.deepEqual(applyAntigravitySystemTransforms(superstring), {
+    appliedOpKinds: [],
+    targetedMessages: false,
+  });
+
+  // prepend, explicit empty key: startsWith("") is always true => suppressed.
+  enableAntigravity([{ kind: "prepend_system_block", text: blockText, idempotencyKey: "" }]);
+  const emptyKeyPrepend = geminiRequest("You are X");
+  emptyKeyPrepend.systemInstruction.parts.push({ text: "unrelated" });
+  assert.deepEqual(applyAntigravitySystemTransforms(emptyKeyPrepend).appliedOpKinds, []);
+
+  // append, explicit empty key: falsy => degrades to equality => inserts.
+  enableAntigravity([{ kind: "append_system_block", text: blockText, idempotencyKey: "" }]);
+  const emptyKeyAppend = geminiRequest("You are X");
+  const appendResult = applyAntigravitySystemTransforms(emptyKeyAppend);
+  assert.deepEqual(appendResult.appliedOpKinds, ["append_system_block"]);
+  assert.equal(emptyKeyAppend.systemInstruction.parts.at(-1)?.text, blockText);
+
+  // append, no key: a superstring does NOT suppress (equality, not prefix).
+  enableAntigravity([{ kind: "append_system_block", text: blockText }]);
+  const appendSuper = geminiRequest("You are X");
+  appendSuper.systemInstruction.parts.push({ text: "alpha note with suffix" });
+  assert.deepEqual(applyAntigravitySystemTransforms(appendSuper).appliedOpKinds, [
+    "append_system_block",
+  ]);
 });
 
 test("idempotencyKey suppresses the insert when a block already starts with it", () => {
