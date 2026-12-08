@@ -593,14 +593,15 @@ test("International normalization supplies a leading system and typed user text 
   ]);
 });
 
-test("International neutralizes agent identities and >2000-char system prompts while preserving shape", () => {
+test("International neutralizes agent identities (any length) but keeps long system prompts, preserving shape", () => {
   for (const text of [
     "You are Claude Code, Anthropic's official CLI.",
     "You are Cursor.",
     "You are an AI coding agent.",
     "OhMyOpenCode orchestration capabilities",
     "<Role>software agent</Role>",
-    "x".repeat(2001),
+    // Identity marker buried in a long prompt must still trigger neutralization.
+    `${"x".repeat(3000)}\nYou are Claude Code, Anthropic's official CLI.\n${"y".repeat(3000)}`,
   ]) {
     for (const content of [text, [{ type: "text", text }]]) {
       const expected =
@@ -615,10 +616,15 @@ test("International neutralizes agent identities and >2000-char system prompts w
       assert.deepEqual((topOnly.messages as unknown[])[0], { role: "system", content: expected });
     }
   }
+  // Length alone never triggers neutralization: the intl gateway accepts long prompts
+  // (verified live with a 62k system prompt), only identity markers are replaced.
   for (const content of [
     "Legitimate system instruction",
     "x".repeat(2000),
+    "x".repeat(2001),
+    "Project conventions. ".repeat(3000),
     [{ type: "text", text: "Use JSON." }],
+    [{ type: "text", text: "z".repeat(62_000) }],
   ]) {
     const out = transform({ system: content, messages: [{ role: "system", content }] });
     assert.deepEqual(out.system, content);

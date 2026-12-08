@@ -9,6 +9,8 @@ const LARGE_TOOL_METADATA_BYTES = 64 * 1024;
 const CODEBUDDY_INTL_CLIENT_USER_AGENT = "CLI/2.161.4 CodeBuddy/2.161.4";
 const NEUTRAL_PROMPT = "You are a helpful AI assistant that helps with software engineering tasks.";
 // Ported from OmniRoute release/v3.8.52's CN executor; scoped to International.
+// The CN length catch-all (>2000 chars) is intentionally NOT ported: it targets
+// Tencent's CN content filter, and the intl gateway accepts long system prompts.
 const AGENT_PATTERN =
   /you are claude code|claude.?code.+official.+cli|anthropic.+official.+cli|anxthxropic.+official.+cli|you are (?:cursor|windsurf|cline|aider|continue|copilot|cody)|you are an? (?:ai )?(?:coding |code )?agent|cc_entrypoint\s*=\s*(?:cli|vscode|jetbrains|gui)|claude.?code.+issues|give feedback.+claude.?code|you are .{0,30}(?:powerful )?ai agent|orchestration capabilities|OhMyOpenCode|<agent-identity>|<Role>|<Behavior_Instructions>/i;
 
@@ -27,7 +29,7 @@ function neutralizeAgentPrompt(content: unknown): unknown {
             .map((block) => (isRecord(block) && typeof block.text === "string" ? block.text : ""))
             .join("\n")
         : "";
-  if (!text || (text.length <= 2000 && !AGENT_PATTERN.test(text))) return content;
+  if (!text || !AGENT_PATTERN.test(text)) return content;
   // Preserve string-vs-blocks shape for BOTH message and top-level system fields.
   return typeof content === "string" ? NEUTRAL_PROMPT : [{ type: "text", text: NEUTRAL_PROMPT }];
 }
