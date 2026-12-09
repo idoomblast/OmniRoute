@@ -79,7 +79,7 @@ type ShieldedBlock = JsonRecord & { [PART_ORIGIN]: unknown };
 export interface CodeBuddyIntlTransformResult {
   /** The (possibly new) body. Same reference when nothing is configured. */
   body: JsonRecord;
-  /** Op kinds the generic pipeline actually ran, deduped, in pipeline order. */
+  /** Op kinds the generic pipeline actually ran, deduped, in holder order (top-level `system` first, then `messages`). */
   appliedOpKinds: string[];
   /** True when at least one system prompt actually changed. */
   changed: boolean;
@@ -90,9 +90,25 @@ function isRecord(value: unknown): value is JsonRecord {
 }
 
 /** True when the operator configured a non-empty, enabled pipeline for this provider. */
-export function hasCodeBuddyIntlSystemTransforms(): boolean {
-  const config = getProviderTransformsConfig(PROVIDER_CODEBUDDY_INTL);
+export function hasCodeBuddyIntlSystemTransforms(
+  resolved: CodeBuddyIntlTransformsSnapshot = snapshotCodeBuddyIntlTransforms()
+): boolean {
+  const config = resolved.config;
   return !!config?.enabled && Array.isArray(config.pipeline) && config.pipeline.length > 0;
+}
+
+/**
+ * The provider's operator pipeline as it was at one instant. `execute()` takes
+ * one snapshot per request and hands it to every attempt, so a Settings edit
+ * that lands between the first request and the sensitive-content retry cannot
+ * change the system prompts of the retry.
+ */
+export interface CodeBuddyIntlTransformsSnapshot {
+  config: ProviderTransformsConfig | undefined;
+}
+
+export function snapshotCodeBuddyIntlTransforms(): CodeBuddyIntlTransformsSnapshot {
+  return { config: getProviderTransformsConfig(PROVIDER_CODEBUDDY_INTL) };
 }
 
 /** Which original system-prompt holder an op is being selected for. */
@@ -233,12 +249,13 @@ function rewriteHolder(
  * rewrite the other one.
  */
 export function applyCodeBuddyIntlSystemTransforms(
-  body: JsonRecord | null | undefined
+  body: JsonRecord | null | undefined,
+  resolved: CodeBuddyIntlTransformsSnapshot = snapshotCodeBuddyIntlTransforms()
 ): CodeBuddyIntlTransformResult {
   const unchanged = { body: body as JsonRecord, appliedOpKinds: [], changed: false };
   if (!isRecord(body)) return unchanged;
 
-  const providerConfig = getProviderTransformsConfig(PROVIDER_CODEBUDDY_INTL);
+  const providerConfig = resolved.config;
   if (
     !providerConfig?.enabled ||
     !Array.isArray(providerConfig.pipeline) ||

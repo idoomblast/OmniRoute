@@ -38,8 +38,11 @@ const transformReplaceTextSchema = z.object({
   match: z.string().min(1).max(500),
   replacement: z.string().max(500),
   allOccurrences: z.boolean().optional(),
-  // Adapters that can address more than system blocks (the antigravity bridge)
-  // honour this list; the Anthropic-shaped pipeline applies to system only.
+  // Adapters that can address more than system blocks (the antigravity bridge and
+  // the codebuddy-intl adapter) honour this list; the Anthropic-shaped pipeline
+  // applies to system only. Only replace_text, replace_regex and obfuscate_words
+  // carry `targets` through Settings: the structural ops (prepend/append/drop_block)
+  // do not declare it in their schema, so it is stripped on parse.
   targets: z.array(z.enum(transformTargetValues)).max(3).optional(),
 });
 

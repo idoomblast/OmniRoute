@@ -1611,6 +1611,90 @@ test("International retry re-applies systemTransforms to the original body, neve
   }
 });
 
+test("International retry keeps the first attempt's system prompts even if Settings change between attempts", async (t) => {
+  t.mock.method(console, "warn", () => {});
+  setNeutralizeEnv(undefined);
+  const pipelineWith = (footer: string) => ({
+    providers: {
+      "codebuddy-intl": {
+        enabled: true,
+        pipeline: [{ kind: "append_system_block", text: footer, idempotencyKey: footer }],
+      },
+    },
+  });
+  setSystemTransformsConfig(pipelineWith("FIRST"));
+
+  const requests: Record<string, unknown>[] = [];
+  globalThis.fetch = async (_url, init) => {
+    requests.push(JSON.parse(String(init?.body)));
+    if (requests.length === 1) {
+      // An operator edits Settings while the first request is in flight.
+      setSystemTransformsConfig(pipelineWith("SECOND"));
+      return jsonResponse({ msg: "sensitive content" }, 400);
+    }
+    return jsonResponse({ choices: [] });
+  };
+
+  const input = {
+    system: "top",
+    tools: [tool("Read a local file.")],
+    messages: [
+      { role: "system", content: "msg" },
+      { role: "user", content: "hi" },
+    ],
+  };
+  await executor.execute({
+    model: "glm-5.2",
+    body: input,
+    stream: false,
+    credentials: { accessToken: "test-access" },
+    skipUpstreamRetry: true,
+  });
+
+  assert.equal(requests.length, 2, "a sensitive-content 400 must still retry once");
+  const first = systemHolders(requests[0]);
+  const second = systemHolders(requests[1]);
+  assert.equal(first.top, "top\n\nFIRST");
+  assert.equal(first.message, "msg\n\nFIRST");
+  assert.equal(
+    JSON.stringify(second),
+    JSON.stringify(first),
+    "a Settings change between attempts must not alter the retried system prompts"
+  );
+  resetSystemTransformsConfig();
+});
+
+test("International retry still compacts tools when the executor body arrives as a JSON string", async () => {
+  setNeutralizeEnv(undefined);
+  resetSystemTransformsConfig();
+  const requests: Record<string, unknown>[] = [];
+  globalThis.fetch = async (_url, init) => {
+    requests.push(JSON.parse(String(init?.body)));
+    return requests.length === 1
+      ? jsonResponse({ msg: "sensitive content" }, 400)
+      : jsonResponse({ choices: [] });
+  };
+  const body = JSON.stringify({
+    tools: [tool("Read a local file.")],
+    messages: [
+      { role: "system", content: "sys" },
+      { role: "user", content: "hi" },
+    ],
+  });
+  await executor.execute({
+    model: "glm-5.2",
+    body: body as unknown as Record<string, unknown>,
+    stream: false,
+    credentials: { accessToken: "test-access" },
+    skipUpstreamRetry: true,
+  });
+
+  assert.equal(requests.length, 2, "a serialized body must still get the compacted retry");
+  const retriedTool = (requests[1].tools as Array<{ function: Record<string, unknown> }>)[0];
+  assert.equal(Object.hasOwn(retriedTool.function, "description"), false);
+  assert.equal(systemHolders(requests[1]).message, "sys");
+});
+
 test("International systemTransforms selects ops per holder from explicit targets", () => {
   const obfuscated = (text: string) => text.replace("secret", "s\u200decret");
   const cases = [

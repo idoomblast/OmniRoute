@@ -1,11 +1,20 @@
 import { randomUUID } from "node:crypto";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { buildErrorBody, sanitizeErrorMessage } from "../utils/error.ts";
 import {
   applyCodeBuddyIntlSystemTransforms,
   hasCodeBuddyIntlSystemTransforms,
+  snapshotCodeBuddyIntlTransforms,
 } from "../services/codebuddyIntlSystemTransforms.ts";
+import type { CodeBuddyIntlTransformsSnapshot } from "../services/codebuddyIntlSystemTransforms.ts";
 import { DefaultExecutor } from "./default.ts";
 import type { ExecuteInput, ExecutorExecuteResult, ProviderCredentials } from "./base.ts";
+
+// One operator-pipeline snapshot per execute() call. The sensitive-content retry runs
+// inside the same call, so both attempts rewrite the system prompts with identical settings
+// even if an operator saves Settings between them. Outside execute() (direct
+// transformRequest calls) there is no store and a fresh snapshot is taken.
+const transformsSnapshotStore = new AsyncLocalStorage<CodeBuddyIntlTransformsSnapshot>();
 
 const LARGE_TOOL_METADATA_BYTES = 64 * 1024;
 // Matches the CodeBuddy CLI this provider authenticates as. The gateway checks
@@ -99,6 +108,14 @@ function credentialsFromResult(
   if (!authorization?.startsWith("Bearer ")) return fallback;
   // Keep any proactively refreshed bearer token for the one-shot retry.
   return { ...fallback, accessToken: authorization.slice("Bearer ".length), expiresAt: undefined };
+}
+
+function parseJsonBody(raw: string): unknown {
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return null;
+  }
 }
 
 function bodyFromResult(result: ExecutorExecuteResult, fallback: unknown): unknown {
@@ -203,8 +220,9 @@ export class CodeBuddyIntlExecutor extends DefaultExecutor {
     //   Non-system messages and `tools` are never rewritten.
     // The adapter is a single map lookup and returns the SAME body reference
     // when nothing is configured, so the unconfigured path costs no clone.
-    if (hasCodeBuddyIntlSystemTransforms()) {
-      out = applyCodeBuddyIntlSystemTransforms(out).body;
+    const transforms = transformsSnapshotStore.getStore() ?? snapshotCodeBuddyIntlTransforms();
+    if (hasCodeBuddyIntlSystemTransforms(transforms)) {
+      out = applyCodeBuddyIntlSystemTransforms(out, transforms).body;
     }
 
     // CN release/v3.8.52 agent identity neutralization, opt-in via
@@ -287,6 +305,12 @@ export class CodeBuddyIntlExecutor extends DefaultExecutor {
   }
 
   async execute(input: ExecuteInput): Promise<ExecutorExecuteResult> {
+    return transformsSnapshotStore.run(snapshotCodeBuddyIntlTransforms(), () =>
+      this.executeWithRetry(input)
+    );
+  }
+
+  private async executeWithRetry(input: ExecuteInput): Promise<ExecutorExecuteResult> {
     let result = await super.execute(input);
     if (!input.signal?.aborted && (await isSensitiveContentRejection(responseFromResult(result)))) {
       // Proactive stripping already handles large payloads: only retry when the
@@ -305,8 +329,9 @@ export class CodeBuddyIntlExecutor extends DefaultExecutor {
       // system prompts (top-level `system` and `messages[role=system]`), which
       // is asserted by the regression test in
       // tests/unit/codebuddy-intl-provider.test.ts.
+      const originalBody = typeof input.body === "string" ? parseJsonBody(input.body) : input.body;
       const compactBody = compactToolDescriptions(submittedBody, false)
-        ? compactToolDescriptions(input.body, false)
+        ? compactToolDescriptions(originalBody, false)
         : null;
       if (compactBody) {
         input.log?.debug?.(
