@@ -193,9 +193,14 @@ export class CodeBuddyIntlExecutor extends DefaultExecutor {
     //          drop_block_if_contains, prepend_system_block, append_system_block
     //   SILENTLY IGNORED: inject_billing_header (Anthropic-wire-only — the
     //          adapter skips it rather than injecting an Anthropic header into
-    //          an OpenAI body); any op whose explicit `targets` list omits both
-    //          `system` and `messages` (e.g. ["tools"] or []) is a no-op.
-    //   Not rewritten at all: non-system messages and `tools`.
+    //          an OpenAI body).
+    // Target contract (applied per ORIGINAL holder, not to the synthetic body):
+    //   no `targets`            → the op rewrites BOTH the top-level `system`
+    //                             holder and `messages[role=system]` holders.
+    //   targets includes "system"   → top-level `system` holder only.
+    //   targets includes "messages" → `messages[role=system]` holders only.
+    //   targets naming neither (e.g. ["tools"], []) → op ignored.
+    //   Non-system messages and `tools` are never rewritten.
     // The adapter is a single map lookup and returns the SAME body reference
     // when nothing is configured, so the unconfigured path costs no clone.
     if (hasCodeBuddyIntlSystemTransforms()) {
@@ -284,10 +289,25 @@ export class CodeBuddyIntlExecutor extends DefaultExecutor {
   async execute(input: ExecuteInput): Promise<ExecutorExecuteResult> {
     let result = await super.execute(input);
     if (!input.signal?.aborted && (await isSensitiveContentRejection(responseFromResult(result)))) {
-      // Proactive stripping already handles large payloads. Compact the ACTUAL
-      // submitted tools for a single sensitive-content retry (also smaller tools)
-      // so this never retries an identical, already-compacted body.
-      const compactBody = compactToolDescriptions(bodyFromResult(result, input.body), false);
+      // Proactive stripping already handles large payloads: only retry when the
+      // body we actually submitted still carries tool descriptions (otherwise
+      // there is nothing left to compact, and retrying would be a no-op).
+      const submittedBody = bodyFromResult(result, input.body);
+      // Rebuild the retry from the ORIGINAL caller body, never from the wire
+      // body. `bodyFromResult()` returns the serialized request re-parsed with
+      // JSON.parse (see base.ts `transformedBody: serializedBody`), i.e. a fresh
+      // CLONE, so re-feeding it into super.execute() would run transformRequest()
+      // — and therefore the operator's systemTransforms pipeline and the opt-in
+      // neutralizer — a SECOND time over an already-transformed prompt, e.g.
+      // appending a configured append_system_block twice. Compacting the
+      // original body instead keeps every prompt-rewriting stage exactly-once
+      // per original prompt: both outbound requests carry byte-identical
+      // system prompts (top-level `system` and `messages[role=system]`), which
+      // is asserted by the regression test in
+      // tests/unit/codebuddy-intl-provider.test.ts.
+      const compactBody = compactToolDescriptions(submittedBody, false)
+        ? compactToolDescriptions(input.body, false)
+        : null;
       if (compactBody) {
         input.log?.debug?.(
           "CODEBUDDY_INTL",

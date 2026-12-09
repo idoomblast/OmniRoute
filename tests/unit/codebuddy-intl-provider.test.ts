@@ -20,6 +20,7 @@ import {
 } from "../../open-sse/services/codebuddyIntlSystemTransforms.ts";
 import {
   DEFAULT_SYSTEM_TRANSFORMS_CONFIG,
+  applySystemTransformPipeline,
   getSystemTransformsConfig,
   resetSystemTransformsConfig,
   setSystemTransformsConfig,
@@ -878,19 +879,46 @@ test("International systemTransforms honors each op kind that can address its bo
     `${HERMES_IDENTITY}\n\nSecond paragraph.\n\nPOST`
   );
   // inject_billing_header is Anthropic-only: the adapter skips it rather than
-  // injecting an `x-anthropic-billing-header` into an OpenAI body.
-  assert.equal(
-    systemText(
-      apply([
-        {
-          kind: "inject_billing_header",
-          entrypoint: "sdk-cli",
-          versionFormat: "static-zero",
-          cchAlgo: "static-zero",
+  // injecting an `x-anthropic-billing-header` into an OpenAI body. The op is
+  // real, schema-valid Settings config, so the ONLY thing keeping it out of this
+  // body is the adapter's executor-side filter — proved below by running the same
+  // validated op through the generic pipeline, where it does apply.
+  const billingSettings = updateSettingsSchema.parse({
+    systemTransforms: {
+      providers: {
+        "codebuddy-intl": {
+          enabled: true,
+          pipeline: [
+            {
+              kind: "inject_billing_header",
+              entrypoint: "sdk-cli",
+              versionFormat: "omniroute-daystamp",
+              cchAlgo: "static-zero",
+            },
+          ],
         },
-      ])
-    ),
-    `${HERMES_IDENTITY}\n\nSecond paragraph.`
+      },
+    },
+  });
+  setSystemTransformsConfig(billingSettings.systemTransforms);
+  const billingBody = {
+    system: `${HERMES_IDENTITY}\n\nSecond paragraph.`,
+    messages: [{ role: "user", content: "hi" }],
+  };
+  const billingOut = applyCodeBuddyIntlSystemTransforms(billingBody);
+  assert.deepEqual(billingOut.appliedOpKinds, [], "inject_billing_header must never run here");
+  assert.equal(billingOut.changed, false);
+  assert.equal(billingOut.body, billingBody, "a fully filtered pipeline must not clone");
+  assert.equal(billingOut.body.system, `${HERMES_IDENTITY}\n\nSecond paragraph.`);
+  // Mutation proof: drop the executor-side filter and the very same op applies.
+  const direct = applySystemTransformPipeline("codebuddy-intl", {
+    system: `${HERMES_IDENTITY}\n\nSecond paragraph.`,
+    messages: [{ role: "user", content: "hi" }],
+  });
+  assert.deepEqual(direct.appliedOpKinds, ["inject_billing_header"]);
+  assert.match(
+    String((direct.body.system as Array<{ text: string }>)[0].text),
+    /^x-anthropic-billing-header:/
   );
   // An explicit targets list that names neither `system` nor `messages` selects
   // nothing (the settings UI exposes `targets`, so this is reachable config).
@@ -1457,4 +1485,313 @@ test("International usage handles missing credentials, API errors, empty quotas,
   assert.deepEqual(await getCodeBuddyIntlUsage("test-access"), {
     message: "CodeBuddy International error: failed to fetch quota.",
   });
+});
+
+// ────────────────────────────────────────────────────────────────────────────
+// Regression tests for reviewer round 2 (F1-F4).
+// ────────────────────────────────────────────────────────────────────────────
+
+/** Both system-prompt holders of an outbound OpenAI-shaped body. */
+const systemHolders = (body: Record<string, unknown>) => ({
+  top: body.system,
+  message: (body.messages as Array<{ role?: unknown; content?: unknown }>).find(
+    (message) => message.role === "system"
+  )?.content,
+});
+
+test("International retry re-applies systemTransforms to the original body, never to a transformed one", async (t) => {
+  // Keep the neutralizer's one-line warning out of the test output.
+  t.mock.method(console, "warn", () => {});
+  // Capture exactly what transformRequest returns so we can prove that
+  // bodyFromResult() hands back a JSON-parsed CLONE, not the same object.
+  const originalTransformRequest = CodeBuddyIntlExecutor.prototype.transformRequest;
+  const returnedBodies: Record<string, unknown>[] = [];
+  const submittedBodies: unknown[] = [];
+  t.mock.method(
+    CodeBuddyIntlExecutor.prototype,
+    "transformRequest",
+    function (this: CodeBuddyIntlExecutor, ...args: Parameters<typeof originalTransformRequest>) {
+      submittedBodies.push(args[1]);
+      const out = originalTransformRequest.apply(this, args) as Record<string, unknown>;
+      returnedBodies.push(out);
+      return out;
+    }
+  );
+
+  for (const neutralize of [false, true]) {
+    setNeutralizeEnv(neutralize ? "1" : undefined);
+    returnedBodies.length = 0;
+    setSystemTransformsConfig({
+      providers: {
+        "codebuddy-intl": {
+          enabled: true,
+          pipeline: [
+            { kind: "replace_text", match: "AAA", replacement: "ZZZ", allOccurrences: true },
+            { kind: "append_system_block", text: "FOOTER", idempotencyKey: "FOOTER" },
+          ],
+        },
+      },
+    });
+
+    const requests: Record<string, unknown>[] = [];
+    globalThis.fetch = async (_url, init) => {
+      requests.push(JSON.parse(String(init?.body)));
+      return requests.length === 1
+        ? jsonResponse({ msg: "sensitive content" }, 400)
+        : jsonResponse({ choices: [] });
+    };
+
+    const prompt = "You are a coding agent. AAA";
+    const input = {
+      system: prompt,
+      tools: [tool("Read a local file.")],
+      messages: [
+        { role: "system", content: prompt },
+        { role: "user", content: "hi" },
+      ],
+    };
+    const result = await executor.execute({
+      model: "glm-5.2",
+      body: input,
+      stream: false,
+      credentials: { accessToken: "test-access" },
+      skipUpstreamRetry: true,
+    });
+
+    assert.equal(requests.length, 2, "a sensitive-content 400 must still retry once");
+    const first = systemHolders(requests[0]);
+    const second = systemHolders(requests[1]);
+    // Byte-identical system prompts on both outbound attempts.
+    assert.equal(
+      JSON.stringify(second),
+      JSON.stringify(first),
+      `retry must replay the pipeline once, not twice (neutralize=${neutralize})`
+    );
+    if (neutralize) {
+      assert.equal(first.top, neutralPrompt);
+      assert.deepEqual(first.message, neutralPrompt);
+      assert.ok(!JSON.stringify(first).includes("coding agent"));
+    } else {
+      assert.equal(first.top, "You are a coding agent. ZZZ\n\nFOOTER");
+      assert.deepEqual(first.message, "You are a coding agent. ZZZ\n\nFOOTER");
+      assert.equal(JSON.stringify(first).split("FOOTER").length - 1, 2);
+    }
+
+    // The retry body the executor submitted is the ORIGINAL body with tool
+    // descriptions compacted, so the pipeline saw the original prompt again.
+    const retried = returnedBodies[1];
+    assert.equal(
+      Object.hasOwn(
+        (retried.tools as Array<{ function: Record<string, unknown> }>)[0].function,
+        "description"
+      ),
+      false
+    );
+    // Request #2's transformRequest input still carries the UNTRANSFORMED prompt:
+    // exactly one pipeline application happens per original prompt.
+    assert.equal(
+      (submittedBodies[1] as { messages: Array<{ content: unknown }> }).messages[0].content,
+      prompt,
+      `retry must be rebuilt from the original body (neutralize=${neutralize})`
+    );
+    assert.deepEqual(input.messages, [
+      { role: "system", content: prompt },
+      { role: "user", content: "hi" },
+    ]);
+    // bodyFromResult() re-parses the serialized wire body: a marker/WeakSet on
+    // the object transformRequest returned cannot survive the retry hop.
+    const executed = result instanceof Response ? null : result;
+    assert.ok(executed);
+    assert.notEqual(executed.transformedBody, returnedBodies[1], "wire body is a JSON clone");
+    assert.equal(
+      (executed.transformedBody as Record<string, unknown>).system,
+      first.top,
+      "the wire body carries exactly one pipeline application"
+    );
+  }
+});
+
+test("International systemTransforms selects ops per holder from explicit targets", () => {
+  const obfuscated = (text: string) => text.replace("secret", "s\u200decret");
+  const cases = [
+    {
+      kind: "replace_text",
+      op: (targets?: string[]) => ({
+        kind: "replace_text",
+        match: "AAA",
+        replacement: "ZZZ",
+        allOccurrences: true,
+        ...(targets === undefined ? {} : { targets }),
+      }),
+      top: "AAA top",
+      message: "AAA msg",
+      topOut: "ZZZ top",
+      messageOut: "ZZZ msg",
+    },
+    {
+      kind: "replace_regex",
+      op: (targets?: string[]) => ({
+        kind: "replace_regex",
+        pattern: "BBB",
+        flags: "g",
+        replacement: "YYY",
+        ...(targets === undefined ? {} : { targets }),
+      }),
+      top: "BBB top",
+      message: "BBB msg",
+      topOut: "YYY top",
+      messageOut: "YYY msg",
+    },
+    {
+      kind: "obfuscate_words",
+      op: (targets?: string[]) => ({
+        kind: "obfuscate_words",
+        words: ["secret"],
+        ...(targets === undefined ? {} : { targets }),
+      }),
+      top: "secret top",
+      message: "secret msg",
+      topOut: obfuscated("secret top"),
+      messageOut: obfuscated("secret msg"),
+    },
+  ];
+
+  for (const testCase of cases) {
+    const run = (targets?: string[]) => {
+      setSystemTransformsConfig({
+        providers: {
+          "codebuddy-intl": { enabled: true, pipeline: [testCase.op(targets)] },
+        },
+      });
+      const out = transform({
+        system: testCase.top,
+        messages: [
+          { role: "system", content: testCase.message },
+          { role: "user", content: "hi" },
+        ],
+      });
+      return { top: out.system, message: systemHolders(out).message };
+    };
+
+    // No `targets` => both holders.
+    assert.deepEqual(
+      run(undefined),
+      { top: testCase.topOut, message: testCase.messageOut },
+      `${testCase.kind}: no targets must rewrite both holders`
+    );
+    // targets:["system"] => top-level holder only.
+    assert.deepEqual(
+      run(["system"]),
+      { top: testCase.topOut, message: testCase.message },
+      `${testCase.kind}: targets:["system"] must leave the message untouched`
+    );
+    // targets:["messages"] => messages[role=system] only.
+    assert.deepEqual(
+      run(["messages"]),
+      { top: testCase.top, message: testCase.messageOut },
+      `${testCase.kind}: targets:["messages"] must leave the top-level system untouched`
+    );
+    // Explicit targets that name neither holder select nothing.
+    assert.deepEqual(run(["tools"]), { top: testCase.top, message: testCase.message });
+    assert.deepEqual(run([]), { top: testCase.top, message: testCase.message });
+    // A mixed list still selects only the named holder.
+    assert.deepEqual(run(["tools", "messages"]), {
+      top: testCase.top,
+      message: testCase.messageOut,
+    });
+  }
+});
+
+test("International systemTransforms never mutates non-text content parts", () => {
+  const image = { type: "image_url", image_url: { url: "x" }, text: "Token image" };
+  const toolPart = { type: "tool_use", id: "tool-1", input: { q: "Token" } };
+  const content = [
+    { type: "text", text: "Token first" },
+    image,
+    { type: "text", text: "Token second" },
+    toolPart,
+  ];
+  const before = structuredClone(content);
+  const run = (pipeline: unknown[]) => {
+    setSystemTransformsConfig({
+      providers: { "codebuddy-intl": { enabled: true, pipeline } },
+    });
+    const out = transform({ messages: [{ role: "system", content }] });
+    return (out.messages as Array<{ content: unknown[] }>)[0].content;
+  };
+
+  // obfuscate_words is the shared op that walks any block carrying `text`;
+  // the adapter must keep it away from non-text parts.
+  const obfuscated = run([{ kind: "obfuscate_words", words: ["Token"] }]);
+  assert.equal(obfuscated.length, content.length, "part count and order must be preserved");
+  assert.deepEqual(obfuscated[0], { type: "text", text: "T\u200doken first" });
+  assert.deepEqual(obfuscated[2], { type: "text", text: "T\u200doken second" });
+  assert.equal(JSON.stringify(obfuscated[1]), JSON.stringify(before[1]));
+  assert.equal(JSON.stringify(obfuscated[3]), JSON.stringify(before[3]));
+  assert.equal((obfuscated[1] as { type: string }).type, "image_url");
+  assert.equal((obfuscated[3] as { type: string }).type, "tool_use");
+
+  // Base text ops must not reach them either.
+  const replaced = run([
+    { kind: "replace_text", match: "Token", replacement: "T0KEN", allOccurrences: true },
+  ]);
+  assert.equal(replaced.length, content.length);
+  assert.deepEqual(replaced[0], { type: "text", text: "T0KEN first" });
+  assert.deepEqual(replaced[2], { type: "text", text: "T0KEN second" });
+  assert.equal(JSON.stringify(replaced[1]), JSON.stringify(before[1]));
+  assert.equal(JSON.stringify(replaced[3]), JSON.stringify(before[3]));
+
+  // The caller's parts are never mutated, including the nested image_url object.
+  assert.deepEqual(content, before);
+});
+
+test("International systemTransforms treats an empty string like an empty text block", () => {
+  const body = () => ({
+    system: "",
+    messages: [
+      { role: "system", content: [{ type: "text", text: "" }] },
+      { role: "user", content: "hi" },
+    ],
+  });
+
+  setSystemTransformsConfig({
+    providers: {
+      "codebuddy-intl": {
+        enabled: true,
+        pipeline: [{ kind: "replace_regex", pattern: "^$", replacement: "FILLED" }],
+      },
+    },
+  });
+  const filled = transform(body());
+  assert.equal(filled.system, "FILLED");
+  assert.deepEqual(systemHolders(filled).message, [{ type: "text", text: "FILLED" }]);
+
+  for (const [kind, text] of [
+    ["prepend_system_block", "PRE"],
+    ["append_system_block", "POST"],
+  ] as const) {
+    setSystemTransformsConfig({
+      providers: { "codebuddy-intl": { enabled: true, pipeline: [{ kind, text }] } },
+    });
+    const out = transform(body());
+    // No leading/trailing "\n\n" separator from the empty original text.
+    assert.equal(out.system, text, `${kind} on "" must not leave a separator`);
+    assert.deepEqual(systemHolders(out).message, [{ type: "text", text }]);
+  }
+
+  // content === undefined stays untouched: the adapter must not invent a field.
+  setSystemTransformsConfig({
+    providers: {
+      "codebuddy-intl": {
+        enabled: true,
+        pipeline: [{ kind: "append_system_block", text: "POST" }],
+      },
+    },
+  });
+  const withoutContent = applyCodeBuddyIntlSystemTransforms({
+    system: "SYS",
+    messages: [{ role: "system" }, { role: "user", content: "hi" }],
+  });
+  const message = (withoutContent.body.messages as Array<Record<string, unknown>>)[0];
+  assert.equal(Object.hasOwn(message, "content"), false);
 });
