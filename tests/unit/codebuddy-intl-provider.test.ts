@@ -242,6 +242,7 @@ const expectedModels = [
 
 test.afterEach(() => {
   globalThis.fetch = originalFetch;
+  setNeutralizeEnv(undefined);
 });
 
 test("International registry exposes the .ai gateway, cbai alias, and the verified 22-model live catalog", () => {
@@ -479,6 +480,20 @@ test("International refresh returns null for missing, rejected, malformed, or fa
 
 const executor = new CodeBuddyIntlExecutor();
 const neutralPrompt = "You are a helpful AI assistant that helps with software engineering tasks.";
+// Opt-in switch for the CN-ported agent-identity neutralization. Read at call
+// time by the executor, so tests can toggle it per assertion.
+const NEUTRALIZE_ENV = "CODEBUDDY_INTL_NEUTRALIZE_AGENT_PROMPTS";
+const NEUTRALIZE_WARN = "[codebuddy-intl] system prompt replaced: agent identity marker";
+// Real H-ermes system prompt sentence (char 7839 of the 28,805-char prompt)
+// that used to collapse the WHOLE prompt into the 74-char NEUTRAL_PROMPT.
+const HERMES_IDENTITY = "You are a coding agent pairing with the user inside their codebase.";
+const CLAUDE_IDENTITY = "You are Claude Code, Anthropic's official CLI.";
+const setNeutralizeEnv = (value: string | undefined) => {
+  if (value === undefined) delete process.env[NEUTRALIZE_ENV];
+  else process.env[NEUTRALIZE_ENV] = value;
+};
+const warnCalls = (mock: { mock: { calls: Array<{ arguments: unknown[] }> } }) =>
+  mock.mock.calls.map((call) => String(call.arguments[0]));
 const tool = (description: string) => ({
   type: "function",
   function: { name: "read_file", description, parameters: { type: "object", properties: {} } },
@@ -593,43 +608,111 @@ test("International normalization supplies a leading system and typed user text 
   ]);
 });
 
-test("International neutralizes agent identities (any length) but keeps long system prompts, preserving shape", () => {
-  for (const text of [
-    "You are Claude Code, Anthropic's official CLI.",
+test("International neutralizes agent identities only when opted in, and never touches long prompts", (t) => {
+  const warn = t.mock.method(console, "warn", () => {});
+  const prompts = [
+    CLAUDE_IDENTITY,
     "You are Cursor.",
     "You are an AI coding agent.",
+    HERMES_IDENTITY,
     "OhMyOpenCode orchestration capabilities",
     "<Role>software agent</Role>",
     // Identity marker buried in a long prompt must still trigger neutralization.
-    `${"x".repeat(3000)}\nYou are Claude Code, Anthropic's official CLI.\n${"y".repeat(3000)}`,
-  ]) {
+    `${"x".repeat(3000)}\n${CLAUDE_IDENTITY}\n${"y".repeat(3000)}`,
+  ];
+
+  // Default OFF: the intl gateway accepts identity text (verified live), so the
+  // CN-ported replacement must not fire unless explicitly requested.
+  for (const text of prompts) {
     for (const content of [text, [{ type: "text", text }]]) {
-      const expected =
-        typeof content === "string" ? neutralPrompt : [{ type: "text", text: neutralPrompt }];
       const input = { system: content, messages: [{ role: "system", content }] };
       const before = structuredClone(input);
       const out = transform(input);
-      assert.deepEqual(out.system, expected);
-      assert.deepEqual(out.messages, [{ role: "system", content: expected }]);
+      assert.deepEqual(out.system, content);
+      assert.deepEqual(out.messages, [{ role: "system", content }]);
       assert.deepEqual(input, before);
       const topOnly = transform({ system: content, messages: [{ role: "user", content: "hi" }] });
-      assert.deepEqual((topOnly.messages as unknown[])[0], { role: "system", content: expected });
+      assert.deepEqual((topOnly.messages as unknown[])[0], { role: "system", content });
     }
   }
-  // Length alone never triggers neutralization: the intl gateway accepts long prompts
-  // (verified live with a 62k system prompt), only identity markers are replaced.
-  for (const content of [
-    "Legitimate system instruction",
-    "x".repeat(2000),
-    "x".repeat(2001),
-    "Project conventions. ".repeat(3000),
-    [{ type: "text", text: "Use JSON." }],
-    [{ type: "text", text: "z".repeat(62_000) }],
-  ]) {
-    const out = transform({ system: content, messages: [{ role: "system", content }] });
+  assert.deepEqual(warnCalls(warn), []);
+
+  // Opt-in: exact legacy behavior, one warning per replaced prompt, shape preserved.
+  for (const value of ["1", "true"]) {
+    setNeutralizeEnv(value);
+    for (const text of prompts) {
+      for (const content of [text, [{ type: "text", text }]]) {
+        const expected =
+          typeof content === "string" ? neutralPrompt : [{ type: "text", text: neutralPrompt }];
+        const input = { system: content, messages: [{ role: "system", content }] };
+        const before = structuredClone(input);
+        const out = transform(input);
+        assert.deepEqual(out.system, expected);
+        assert.deepEqual(out.messages, [{ role: "system", content: expected }]);
+        assert.deepEqual(input, before, "caller-owned content must not be mutated");
+        const topOnly = transform({ system: content, messages: [{ role: "user", content: "hi" }] });
+        assert.deepEqual((topOnly.messages as unknown[])[0], { role: "system", content: expected });
+      }
+    }
+  }
+  // 2 env values × 7 prompts × 2 shapes × 3 replaced prompts per iteration
+  // (system field, messages[system], and the top-level-system-only call).
+  assert.equal(warnCalls(warn).length, 2 * prompts.length * 2 * 3);
+  for (const message of warnCalls(warn)) assert.equal(message, NEUTRALIZE_WARN);
+  setNeutralizeEnv(undefined);
+
+  // Length alone never triggers neutralization, with the switch either way: the
+  // intl gateway accepts long prompts (verified live with a 62k system prompt).
+  for (const value of [undefined, "1"]) {
+    setNeutralizeEnv(value);
+    for (const content of [
+      "Legitimate system instruction",
+      "x".repeat(2000),
+      "x".repeat(2001),
+      "Project conventions. ".repeat(3000),
+      [{ type: "text", text: "Use JSON." }],
+      [{ type: "text", text: "z".repeat(62_000) }],
+    ]) {
+      const out = transform({ system: content, messages: [{ role: "system", content }] });
+      assert.deepEqual(out.system, content);
+      assert.deepEqual(out.messages, [{ role: "system", content }]);
+    }
+  }
+});
+
+test("International leaves the real H-ermes identity sentence byte-identical by default", (t) => {
+  const warn = t.mock.method(console, "warn", () => {});
+  // The production prompt is 28,805 chars with this sentence at char 7839; the
+  // whole prompt used to be replaced by the 74-char NEUTRAL_PROMPT.
+  const hermesPrompt = `${"H".repeat(7839)}${HERMES_IDENTITY}${"T".repeat(20_899)}`;
+  assert.equal(hermesPrompt.length, 28_805);
+  for (const content of [hermesPrompt, [{ type: "text", text: hermesPrompt }]]) {
+    const input = { system: content, messages: [{ role: "system", content }] };
+    const out = transform(input);
     assert.deepEqual(out.system, content);
     assert.deepEqual(out.messages, [{ role: "system", content }]);
   }
+  assert.deepEqual(warnCalls(warn), []);
+  setNeutralizeEnv("yes");
+  const optedIn = transform({ messages: [{ role: "system", content: hermesPrompt }] });
+  assert.deepEqual(optedIn.messages, [{ role: "system", content: neutralPrompt }]);
+  assert.deepEqual(warnCalls(warn), [NEUTRALIZE_WARN]);
+});
+
+test("International neutralization opt-in ignores non-truthy values and is read per call", (t) => {
+  const warn = t.mock.method(console, "warn", () => {});
+  for (const value of ["", "0", "false", "no", "off", "2", "enabled", " TRUE!"]) {
+    setNeutralizeEnv(value);
+    const out = transform({ messages: [{ role: "system", content: CLAUDE_IDENTITY }] });
+    assert.deepEqual(out.messages, [{ role: "system", content: CLAUDE_IDENTITY }], value);
+  }
+  for (const value of ["1", "true", "yes", "on", " TRUE ", "On"]) {
+    setNeutralizeEnv(value);
+    const out = transform({ messages: [{ role: "system", content: CLAUDE_IDENTITY }] });
+    assert.deepEqual(out.messages, [{ role: "system", content: neutralPrompt }], value);
+  }
+  assert.equal(warnCalls(warn).length, 6);
+  assert.ok(warnCalls(warn).every((message) => message === NEUTRALIZE_WARN));
 });
 
 test("International strips only function descriptions at the >=64KB UTF-8 boundary", () => {

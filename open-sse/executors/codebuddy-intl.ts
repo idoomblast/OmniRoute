@@ -8,6 +8,10 @@ const LARGE_TOOL_METADATA_BYTES = 64 * 1024;
 // the reported IDE identity, so keep it aligned with the supported client line.
 const CODEBUDDY_INTL_CLIENT_USER_AGENT = "CLI/2.161.4 CodeBuddy/2.161.4";
 const NEUTRAL_PROMPT = "You are a helpful AI assistant that helps with software engineering tasks.";
+// Opt-in only: the CN heuristic below targets Tencent's CN content filter, and
+// the International gateway accepts agent-identity text (verified live 3/3).
+const NEUTRALIZE_ENV = "CODEBUDDY_INTL_NEUTRALIZE_AGENT_PROMPTS";
+const NEUTRALIZE_WARN = "[codebuddy-intl] system prompt replaced: agent identity marker";
 // Ported from OmniRoute release/v3.8.52's CN executor; scoped to International.
 // The CN length catch-all (>2000 chars) is intentionally NOT ported: it targets
 // Tencent's CN content filter, and the intl gateway accepts long system prompts.
@@ -20,7 +24,16 @@ function isRecord(value: unknown): value is JsonRecord {
   return !!value && typeof value === "object" && !Array.isArray(value);
 }
 
+/** Truthy: "1", "true", "yes", "on" (case-insensitive, trimmed). Anything else = OFF. */
+function neutralizeAgentPromptsEnabled(): boolean {
+  // Read at call time so operators can toggle it without a rebuild.
+  const raw = process.env[NEUTRALIZE_ENV];
+  if (typeof raw !== "string") return false;
+  return /^(1|true|yes|on)$/i.test(raw.trim());
+}
+
 function neutralizeAgentPrompt(content: unknown): unknown {
+  if (!neutralizeAgentPromptsEnabled()) return content;
   const text =
     typeof content === "string"
       ? content
@@ -30,6 +43,8 @@ function neutralizeAgentPrompt(content: unknown): unknown {
             .join("\n")
         : "";
   if (!text || !AGENT_PATTERN.test(text)) return content;
+  // Never log the prompt itself — only that a replacement happened.
+  console.warn(NEUTRALIZE_WARN);
   // Preserve string-vs-blocks shape for BOTH message and top-level system fields.
   return typeof content === "string" ? NEUTRAL_PROMPT : [{ type: "text", text: NEUTRAL_PROMPT }];
 }
@@ -161,7 +176,9 @@ export class CodeBuddyIntlExecutor extends DefaultExecutor {
       out.reasoning_summary = "auto";
     }
 
-    // CN release/v3.8.52 agent identity neutralization, without changing CN behavior.
+    // CN release/v3.8.52 agent identity neutralization, opt-in via
+    // CODEBUDDY_INTL_NEUTRALIZE_AGENT_PROMPTS (default OFF) and without
+    // changing CN behavior.
     if (out.system !== undefined) out.system = neutralizeAgentPrompt(out.system);
     const messages: unknown[] = Array.isArray(out.messages)
       ? out.messages.map((message) => {
