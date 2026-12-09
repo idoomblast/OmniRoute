@@ -452,6 +452,21 @@ export function applySystemTransformPipeline(
   return applyTransformPipeline(body, providerConfig.pipeline);
 }
 
+/**
+ * Resolve the active transform entry for `providerId` (exact key, then the
+ * CC-bridge prefix fallback). Exported so shape adapters (Antigravity,
+ * CodeBuddy International) can read the operator pipeline without
+ * re-implementing `resolveProviderConfig`, and so OpenAI-shaped executors can
+ * cheaply detect "nothing configured" and skip cloning a ~1 MB body.
+ */
+export function getProviderTransformsConfig(
+  providerId: string,
+  config: SystemTransformsConfig = getSystemTransformsConfig()
+): ProviderTransformsConfig | undefined {
+  if (!config || !config.providers) return undefined;
+  return resolveProviderConfig(providerId, config);
+}
+
 function resolveProviderConfig(
   providerId: string,
   config: SystemTransformsConfig

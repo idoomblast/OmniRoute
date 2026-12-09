@@ -14,6 +14,17 @@ import { getAccessToken, supportsTokenRefresh } from "../../open-sse/services/to
 import { REGISTRY, generateModels } from "../../open-sse/config/providerRegistry.ts";
 import { PROVIDER_ID_TO_ALIAS } from "../../open-sse/config/providerModels.ts";
 import { CodeBuddyIntlExecutor } from "../../open-sse/executors/codebuddy-intl.ts";
+import {
+  applyCodeBuddyIntlSystemTransforms,
+  hasCodeBuddyIntlSystemTransforms,
+} from "../../open-sse/services/codebuddyIntlSystemTransforms.ts";
+import {
+  DEFAULT_SYSTEM_TRANSFORMS_CONFIG,
+  getSystemTransformsConfig,
+  resetSystemTransformsConfig,
+  setSystemTransformsConfig,
+} from "../../open-sse/services/systemTransforms.ts";
+import { updateSettingsSchema } from "../../src/shared/validation/settingsSchemas.ts";
 import { DefaultExecutor } from "../../open-sse/executors/default.ts";
 import { getExecutor, hasSpecializedExecutor } from "../../open-sse/executors/index.ts";
 import { parseUpstreamError } from "../../open-sse/utils/error.ts";
@@ -243,6 +254,7 @@ const expectedModels = [
 test.afterEach(() => {
   globalThis.fetch = originalFetch;
   setNeutralizeEnv(undefined);
+  setSystemTransformsConfig(undefined);
 });
 
 test("International registry exposes the .ai gateway, cbai alias, and the verified 22-model live catalog", () => {
@@ -713,6 +725,262 @@ test("International neutralization opt-in ignores non-truthy values and is read 
   }
   assert.equal(warnCalls(warn).length, 6);
   assert.ok(warnCalls(warn).every((message) => message === NEUTRALIZE_WARN));
+});
+
+test("International applies Settings systemTransforms to its OpenAI-shaped system messages", () => {
+  const pipeline = [
+    {
+      kind: "replace_text" as const,
+      match: HERMES_IDENTITY,
+      replacement: "You pair with the user inside their codebase.",
+      allOccurrences: true,
+    },
+  ];
+  setSystemTransformsConfig({
+    providers: { "codebuddy-intl": { enabled: true, pipeline } },
+  });
+
+  // OpenAI-shaped bodies keep the system prompt in messages[role=system] (and
+  // optionally a top-level `system`); the Anthropic-shaped pipeline only walks
+  // `body.system`, so the adapter must cover both.
+  for (const content of [HERMES_IDENTITY, [{ type: "text", text: HERMES_IDENTITY }]]) {
+    const input = { system: content, messages: [{ role: "system", content }] };
+    const before = structuredClone(input);
+    const out = transform(input);
+    const expected =
+      typeof content === "string"
+        ? "You pair with the user inside their codebase."
+        : [{ type: "text", text: "You pair with the user inside their codebase." }];
+    assert.deepEqual(out.system, expected);
+    assert.deepEqual(out.messages, [{ role: "system", content: expected }]);
+    assert.deepEqual(input, before, "caller-owned body must not be mutated");
+    assert.ok(!JSON.stringify(out).includes(HERMES_IDENTITY));
+  }
+
+  // A configured rewrite lands BEFORE neutralization, so enabling the opt-in
+  // no longer finds an identity marker to replace (the whole point of the hook).
+  setNeutralizeEnv("1");
+  const rewritten = transform({ messages: [{ role: "system", content: HERMES_IDENTITY }] });
+  assert.deepEqual(rewritten.messages, [
+    { role: "system", content: "You pair with the user inside their codebase." },
+  ]);
+});
+
+test("International systemTransforms leaves unconfigured and disabled providers byte-identical", () => {
+  const body = {
+    stream: false,
+    reasoning_effort: "high",
+    system: "Project conventions: use tabs.",
+    messages: [
+      { role: "user", content: "hello", name: "caller" },
+      { role: "system", content: "Reply in Spanish." },
+      { role: "developer", content: "Keep replies short." },
+      {
+        role: "user",
+        content: [{ type: "image_url", image_url: { url: "https://example.com/x.png" } }],
+      },
+      {
+        role: "assistant",
+        content: null,
+        tool_calls: [
+          { id: "call_1", type: "function", function: { name: "read_file", arguments: "{}" } },
+        ],
+      },
+      { role: "tool", tool_call_id: "call_1", content: "file contents" },
+    ],
+    tools: [tool("Read a file.")],
+  };
+  // Default config has no `codebuddy-intl` entry: the hook must not clone,
+  // rewrite, or invent a `system` field.
+  assert.equal(getSystemTransformsConfig().providers["codebuddy-intl"], undefined);
+  const baseline = transform(structuredClone(body));
+  assert.deepEqual(transform(structuredClone(body)), baseline);
+  assert.equal(Object.hasOwn(baseline, "system"), true, "top-level system is preserved");
+
+  for (const providerConfig of [
+    {
+      enabled: false,
+      pipeline: [{ kind: "replace_text" as const, match: "Reply", replacement: "X" }],
+    },
+    { enabled: true, pipeline: [] },
+  ]) {
+    setSystemTransformsConfig({
+      providers: { "codebuddy-intl": providerConfig },
+    });
+    const input = structuredClone(body);
+    const before = structuredClone(input);
+    assert.deepEqual(transform(input), baseline);
+    assert.deepEqual(input, before);
+  }
+  // No entry at all in a per-provider config either.
+  setSystemTransformsConfig({ providers: {} });
+  assert.deepEqual(transform(structuredClone(body)), baseline);
+});
+
+test("International systemTransforms honors each op kind that can address its body shape", () => {
+  const systemOnly = () => ({
+    messages: [
+      { role: "system", content: `${HERMES_IDENTITY}\n\nSecond paragraph.` },
+      { role: "user", content: "hi" },
+    ],
+  });
+  const apply = (pipeline: unknown[]) => {
+    setSystemTransformsConfig({
+      providers: { "codebuddy-intl": { enabled: true, pipeline } },
+    });
+    return transform(systemOnly());
+  };
+  const systemText = (out: Record<string, unknown>) =>
+    (out.messages as Array<{ content: unknown }>)[0].content;
+
+  // Text-rewriting ops reach messages[role=system], including the blocks shape.
+  assert.equal(
+    systemText(
+      apply([
+        { kind: "replace_text", match: "coding agent", replacement: "X", allOccurrences: true },
+      ])
+    ),
+    `You are a X pairing with the user inside their codebase.\n\nSecond paragraph.`
+  );
+  assert.equal(
+    systemText(
+      apply([{ kind: "replace_regex", pattern: "coding agent", flags: "g", replacement: "X" }])
+    ),
+    `You are a X pairing with the user inside their codebase.\n\nSecond paragraph.`
+  );
+  assert.match(
+    String(
+      systemText(
+        apply([{ kind: "obfuscate_words", words: ["coding"], targets: ["system", "messages"] }])
+      )
+    ),
+    /c\u200doding agent/
+  );
+  assert.equal(
+    systemText(apply([{ kind: "drop_paragraph_if_contains", needles: ["coding agent"] }])),
+    "Second paragraph."
+  );
+  assert.equal(
+    systemText(
+      apply([{ kind: "drop_paragraph_if_starts_with", prefixes: ["You are a coding agent"] }])
+    ),
+    "Second paragraph."
+  );
+  assert.equal(systemText(apply([{ kind: "drop_block_if_contains", needles: ["Second"] }])), "");
+
+  // Block-insert ops are prepended/appended inside the system message.
+  assert.equal(
+    systemText(apply([{ kind: "prepend_system_block", text: "PRE" }])),
+    `PRE\n\n${HERMES_IDENTITY}\n\nSecond paragraph.`
+  );
+  assert.equal(
+    systemText(apply([{ kind: "append_system_block", text: "POST" }])),
+    `${HERMES_IDENTITY}\n\nSecond paragraph.\n\nPOST`
+  );
+  // inject_billing_header is Anthropic-only: the adapter skips it rather than
+  // injecting an `x-anthropic-billing-header` into an OpenAI body.
+  assert.equal(
+    systemText(
+      apply([
+        {
+          kind: "inject_billing_header",
+          entrypoint: "sdk-cli",
+          versionFormat: "static-zero",
+          cchAlgo: "static-zero",
+        },
+      ])
+    ),
+    `${HERMES_IDENTITY}\n\nSecond paragraph.`
+  );
+  // An explicit targets list that names neither `system` nor `messages` selects
+  // nothing (the settings UI exposes `targets`, so this is reachable config).
+  assert.equal(
+    systemText(
+      apply([
+        {
+          kind: "replace_text",
+          match: "coding agent",
+          replacement: "X",
+          allOccurrences: true,
+          targets: ["tools"],
+        },
+      ])
+    ),
+    `${HERMES_IDENTITY}\n\nSecond paragraph.`
+  );
+  assert.equal(
+    systemText(apply([{ kind: "obfuscate_words", words: ["coding"], targets: [] }])),
+    `${HERMES_IDENTITY}\n\nSecond paragraph.`
+  );
+});
+
+test("International systemTransforms hook is a no-op fast path and clones only when configured", () => {
+  const body = { messages: [{ role: "system", content: HERMES_IDENTITY }] };
+  // Unconfigured: the helper reports false and never touches the body.
+  assert.equal(hasCodeBuddyIntlSystemTransforms(), false);
+  const untouched = structuredClone(body);
+  const noop = applyCodeBuddyIntlSystemTransforms(body);
+  assert.deepEqual(noop.appliedOpKinds, []);
+  assert.equal(noop.changed, false);
+  assert.equal(noop.body, body, "unconfigured must not clone");
+  assert.deepEqual(body, untouched);
+  // The reference is preserved (no clone) when nothing is configured.
+  assert.equal(applyCodeBuddyIntlSystemTransforms(body).body, body);
+
+  setSystemTransformsConfig({
+    providers: {
+      "codebuddy-intl": {
+        enabled: true,
+        pipeline: [{ kind: "replace_text", match: "coding agent", replacement: "X" }],
+      },
+    },
+  });
+  assert.equal(hasCodeBuddyIntlSystemTransforms(), true);
+  const input = structuredClone(body);
+  const result = applyCodeBuddyIntlSystemTransforms(input);
+  assert.deepEqual(result.appliedOpKinds, ["replace_text"]);
+  assert.equal(result.changed, true);
+  assert.deepEqual(input, untouched, "the caller's body must never be mutated");
+  assert.equal(
+    (result.body.messages as Array<{ content: string }>)[0].content,
+    HERMES_IDENTITY.replace("coding agent", "X")
+  );
+});
+
+test("Settings accepts and persists systemTransforms.providers[codebuddy-intl] end to end", () => {
+  const pipeline = [
+    {
+      kind: "replace_text",
+      match: HERMES_IDENTITY,
+      replacement: "You pair with the user inside their codebase.",
+      allOccurrences: true,
+    },
+  ];
+  const parsed = updateSettingsSchema.parse({
+    systemTransforms: { providers: { "codebuddy-intl": { enabled: true, pipeline } } },
+  });
+  assert.deepEqual(parsed.systemTransforms?.providers["codebuddy-intl"]?.pipeline, pipeline);
+
+  // applySystemTransformsSection stores the validated snapshot on globalThis,
+  // which is what the executor reads per request.
+  setSystemTransformsConfig(parsed.systemTransforms);
+  const stored = getSystemTransformsConfig().providers["codebuddy-intl"];
+  assert.equal(stored.enabled, true);
+  assert.deepEqual(stored.pipeline, pipeline);
+  assert.ok(getSystemTransformsConfig().providers.claude, "defaults still merged");
+
+  const out = transform({ messages: [{ role: "system", content: HERMES_IDENTITY }] });
+  assert.deepEqual(out.messages, [
+    { role: "system", content: "You pair with the user inside their codebase." },
+  ]);
+
+  // Reset really restores the compiled default (no codebuddy-intl entry).
+  resetSystemTransformsConfig();
+  assert.equal(getSystemTransformsConfig().providers["codebuddy-intl"], undefined);
+  assert.deepEqual(
+    Object.keys(getSystemTransformsConfig().providers).sort(),
+    Object.keys(DEFAULT_SYSTEM_TRANSFORMS_CONFIG.providers).sort()
+  );
 });
 
 test("International strips only function descriptions at the >=64KB UTF-8 boundary", () => {

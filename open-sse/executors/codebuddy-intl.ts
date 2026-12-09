@@ -1,5 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { buildErrorBody, sanitizeErrorMessage } from "../utils/error.ts";
+import {
+  applyCodeBuddyIntlSystemTransforms,
+  hasCodeBuddyIntlSystemTransforms,
+} from "../services/codebuddyIntlSystemTransforms.ts";
 import { DefaultExecutor } from "./default.ts";
 import type { ExecuteInput, ExecutorExecuteResult, ProviderCredentials } from "./base.ts";
 
@@ -166,7 +170,7 @@ export class CodeBuddyIntlExecutor extends DefaultExecutor {
   ): unknown {
     const transformed = super.transformRequest(model, body, stream, credentials);
     if (!isRecord(transformed)) return transformed;
-    const out = { ...transformed };
+    let out = { ...transformed };
     // Our CN semantics: gateway is stream-only; chatCore aggregates for JSON clients.
     out.stream = true;
     const effort = out.reasoning_effort;
@@ -174,6 +178,28 @@ export class CodeBuddyIntlExecutor extends DefaultExecutor {
       delete out.reasoning_effort;
     } else if (effort) {
       out.reasoning_summary = "auto";
+    }
+
+    // Operator-configured systemTransforms pipeline (Settings → Routing →
+    // System Transforms, provider key `codebuddy-intl`). Runs BEFORE the
+    // opt-in neutralization so a configured rewrite can remove an identity
+    // marker first and AGENT_PATTERN then has nothing to match.
+    //
+    // Op-kind coverage on this OpenAI-shaped body (the generic DSL is
+    // Anthropic-shaped, so the adapter in services/codebuddyIntlSystemTransforms.ts
+    // rewrites each system holder):
+    //   WORKS: replace_text, replace_regex, obfuscate_words,
+    //          drop_paragraph_if_contains, drop_paragraph_if_starts_with,
+    //          drop_block_if_contains, prepend_system_block, append_system_block
+    //   SILENTLY IGNORED: inject_billing_header (Anthropic-wire-only — the
+    //          adapter skips it rather than injecting an Anthropic header into
+    //          an OpenAI body); any op whose explicit `targets` list omits both
+    //          `system` and `messages` (e.g. ["tools"] or []) is a no-op.
+    //   Not rewritten at all: non-system messages and `tools`.
+    // The adapter is a single map lookup and returns the SAME body reference
+    // when nothing is configured, so the unconfigured path costs no clone.
+    if (hasCodeBuddyIntlSystemTransforms()) {
+      out = applyCodeBuddyIntlSystemTransforms(out).body;
     }
 
     // CN release/v3.8.52 agent identity neutralization, opt-in via
