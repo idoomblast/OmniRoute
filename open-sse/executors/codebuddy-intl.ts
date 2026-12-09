@@ -110,6 +110,13 @@ function credentialsFromResult(
   return { ...fallback, accessToken: authorization.slice("Bearer ".length), expiresAt: undefined };
 }
 
+function runExecuteWithRetry(
+  executor: CodeBuddyIntlExecutor,
+  input: ExecuteInput
+): Promise<ExecutorExecuteResult> {
+  return executor.executeWithRetryEntry(input);
+}
+
 function parseJsonBody(raw: string): unknown {
   try {
     return JSON.parse(raw);
@@ -305,9 +312,26 @@ export class CodeBuddyIntlExecutor extends DefaultExecutor {
   }
 
   async execute(input: ExecuteInput): Promise<ExecutorExecuteResult> {
-    return transformsSnapshotStore.run(snapshotCodeBuddyIntlTransforms(), () =>
-      this.executeWithRetry(input)
+    // A valid JSON-string body is decoded ONCE here so the first send and the retry both go
+    // through the full transform path (the inherited transform returns non-object input
+    // untouched, which would skip the Settings adapter and neutralizer on the first send only).
+    // Unparsable strings keep their old pass-through behaviour.
+    let effective = input;
+    if (typeof input.body === "string") {
+      const decoded = parseJsonBody(input.body);
+      if (isRecord(decoded)) effective = { ...input, body: decoded };
+    }
+    // Non-capturing callback + explicit args: no per-call closure allocation on the hot path.
+    return transformsSnapshotStore.run(
+      snapshotCodeBuddyIntlTransforms(),
+      runExecuteWithRetry,
+      this,
+      effective
     );
+  }
+
+  executeWithRetryEntry(input: ExecuteInput): Promise<ExecutorExecuteResult> {
+    return this.executeWithRetry(input);
   }
 
   private async executeWithRetry(input: ExecuteInput): Promise<ExecutorExecuteResult> {

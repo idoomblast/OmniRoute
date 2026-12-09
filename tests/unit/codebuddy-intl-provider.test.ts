@@ -17,6 +17,7 @@ import { CodeBuddyIntlExecutor } from "../../open-sse/executors/codebuddy-intl.t
 import {
   applyCodeBuddyIntlSystemTransforms,
   hasCodeBuddyIntlSystemTransforms,
+  snapshotCodeBuddyIntlTransforms,
 } from "../../open-sse/services/codebuddyIntlSystemTransforms.ts";
 import {
   DEFAULT_SYSTEM_TRANSFORMS_CONFIG,
@@ -1693,6 +1694,126 @@ test("International retry still compacts tools when the executor body arrives as
   const retriedTool = (requests[1].tools as Array<{ function: Record<string, unknown> }>)[0];
   assert.equal(Object.hasOwn(retriedTool.function, "description"), false);
   assert.equal(systemHolders(requests[1]).message, "sys");
+});
+
+test("International serialized body gets the same object payload and system rewrite on first send and retry", async (t) => {
+  t.mock.method(console, "warn", () => {});
+  for (const env of [undefined, "1"]) {
+    setNeutralizeEnv(env);
+    setSystemTransformsConfig({
+      providers: {
+        "codebuddy-intl": {
+          enabled: true,
+          pipeline: [{ kind: "append_system_block", text: "FIRST", idempotencyKey: "FIRST" }],
+        },
+      },
+    });
+    const requests: unknown[] = [];
+    globalThis.fetch = async (_url, init) => {
+      requests.push(JSON.parse(String(init?.body)));
+      if (requests.length === 1) {
+        setSystemTransformsConfig({
+          providers: {
+            "codebuddy-intl": {
+              enabled: true,
+              pipeline: [{ kind: "append_system_block", text: "SECOND", idempotencyKey: "SECOND" }],
+            },
+          },
+        });
+        return jsonResponse({ msg: "sensitive content" }, 400);
+      }
+      return jsonResponse({ choices: [] });
+    };
+    const body = JSON.stringify({
+      system: "top",
+      tools: [tool("Read a local file.")],
+      messages: [
+        { role: "system", content: "msg" },
+        { role: "user", content: "hi" },
+      ],
+    });
+    await executor.execute({
+      model: "glm-5.2",
+      body: body as unknown as Record<string, unknown>,
+      stream: false,
+      credentials: { accessToken: "test-access" },
+      skipUpstreamRetry: true,
+    });
+    assert.equal(requests.length, 2, `retry expected (env=${env})`);
+    assert.equal(typeof requests[0], "object", `first send must be an object (env=${env})`);
+    assert.equal(typeof requests[1], "object", `retry must be an object (env=${env})`);
+    const first = systemHolders(requests[0] as Record<string, unknown>);
+    const second = systemHolders(requests[1] as Record<string, unknown>);
+    assert.equal(first.message, "msg\n\nFIRST", `first send rewritten (env=${env})`);
+    assert.equal(JSON.stringify(second), JSON.stringify(first), `retry identical (env=${env})`);
+    resetSystemTransformsConfig();
+  }
+  setNeutralizeEnv(undefined);
+});
+
+test("International interleaved executions on one executor keep independent snapshots", async (t) => {
+  t.mock.method(console, "warn", () => {});
+  const cfg = (text: string) => ({
+    providers: {
+      "codebuddy-intl": {
+        enabled: true,
+        pipeline: [{ kind: "append_system_block", text, idempotencyKey: text }],
+      },
+    },
+  });
+  for (const env of [undefined, "1"]) {
+    setNeutralizeEnv(env);
+    const seen: Record<string, string[]> = { A: [], B: [] };
+    const gates: Record<string, () => void> = {};
+    const hold = (id: string) => new Promise<void>((resolve) => (gates[id] = resolve));
+    const holdA = hold("A");
+    globalThis.fetch = async (_url, init) => {
+      const payload = JSON.parse(String(init?.body)) as Record<string, unknown>;
+      const userMessage = (payload.messages as Array<{ role: string; content: unknown }>).find(
+        (m) => m.role === "user"
+      );
+      const id = JSON.stringify(userMessage?.content ?? "").includes("A-hi") ? "A" : "B";
+      seen[id].push(String(systemHolders(payload).message));
+      if (id === "A" && seen.A.length === 1) {
+        await holdA;
+        return jsonResponse({ msg: "sensitive content" }, 400);
+      }
+      return jsonResponse({ choices: [] });
+    };
+    const mk = (id: string) => ({
+      model: "glm-5.2",
+      body: {
+        tools: [tool("Read a local file.")],
+        messages: [
+          { role: "system", content: "msg" },
+          { role: "user", content: `${id}-hi` },
+        ],
+      } as Record<string, unknown>,
+      stream: false,
+      credentials: { accessToken: "test-access" },
+      skipUpstreamRetry: true,
+    });
+    setSystemTransformsConfig(cfg("AAA"));
+    const runA = executor.execute(mk("A"));
+    await new Promise((r) => setTimeout(r, 20));
+    setSystemTransformsConfig(cfg("BBB"));
+    await executor.execute(mk("B"));
+    gates.A();
+    await runA;
+    assert.deepEqual(seen.A, ["msg\n\nAAA", "msg\n\nAAA"], `A pinned (env=${env})`);
+    assert.deepEqual(seen.B, ["msg\n\nBBB"], `B uses its own (env=${env})`);
+    resetSystemTransformsConfig();
+  }
+  setNeutralizeEnv(undefined);
+});
+
+test("International unconfigured executions allocate no per-call snapshot or callback", () => {
+  resetSystemTransformsConfig();
+  assert.strictEqual(
+    snapshotCodeBuddyIntlTransforms(),
+    snapshotCodeBuddyIntlTransforms(),
+    "absent config must reuse one shared snapshot"
+  );
 });
 
 test("International systemTransforms selects ops per holder from explicit targets", () => {

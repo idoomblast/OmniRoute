@@ -107,8 +107,14 @@ export interface CodeBuddyIntlTransformsSnapshot {
   config: ProviderTransformsConfig | undefined;
 }
 
+// Shared by every request while no pipeline is configured, so the hot path allocates nothing.
+// It stays pinned for the request's lifetime: a Settings save cannot activate transforms on
+// that request's retry.
+const ABSENT_SNAPSHOT: CodeBuddyIntlTransformsSnapshot = Object.freeze({ config: undefined });
+
 export function snapshotCodeBuddyIntlTransforms(): CodeBuddyIntlTransformsSnapshot {
-  return { config: getProviderTransformsConfig(PROVIDER_CODEBUDDY_INTL) };
+  const config = getProviderTransformsConfig(PROVIDER_CODEBUDDY_INTL);
+  return config ? { config } : ABSENT_SNAPSHOT;
 }
 
 /** Which original system-prompt holder an op is being selected for. */
