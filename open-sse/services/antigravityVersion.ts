@@ -12,7 +12,8 @@ export const ANTIGRAVITY_IDE_FALLBACK_VERSION = "2.8.1";
 // 1.2.8 is the first CLI version whose identity serves the Gemini 4 tier ids
 // (`gemini-4-{hydrogen,neon,carbon,argon}-*`): 1.2.7 and below answer 404
 // "Requested entity was not found" for them (live-verified 2026-11-26). The release
-// feed reports the true latest (1.5.17), so this floor only matters offline.
+// feed reports the true latest (1.6.2), so this floor only matters offline.
+// Gemini Helium ids are served by the same 1.6.x line (released 2026-12-18).
 export const ANTIGRAVITY_CLI_FALLBACK_VERSION = "1.2.8";
 
 type VersionCache = {
@@ -169,7 +170,7 @@ export function getCachedAntigravityIdeVersion(): string {
 export function getCachedAntigravityCliVersion(): string {
   // Apply the floor on the read path, not just on the resolve path: a cache seeded
   // below 1.2.8 (a stale feed, a seeded test, an old release) must never reach the
-  // wire for a Gemini 4 tier id, which only 1.2.8+ serves.
+  // wire for a Gemini 4 / Gemini Helium tier id, which only 1.2.8+ serves.
   return (
     pickNewestVersion(cliState.cache?.version, ANTIGRAVITY_CLI_FALLBACK_VERSION) ??
     ANTIGRAVITY_CLI_FALLBACK_VERSION

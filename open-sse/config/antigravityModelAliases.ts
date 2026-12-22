@@ -6,6 +6,13 @@ export const ANTIGRAVITY_PUBLIC_MODELS = buildSurfaceCatalog(ANTIGRAVITY_SHARED_
 });
 
 export const ANTIGRAVITY_MODEL_ALIASES = Object.freeze({
+  // Gemini Helium (released 2026-12-18). Same tier-in-id shape as the Gemini 4
+  // families, but the product dropped the generation number: the upstream ids are
+  // `gemini-helium-*` (never `gemini-4-helium-*`). Bare defaults to the High rung
+  // (Helium's documented default), extra/max to the fourth rung.
+  "gemini-helium": "gemini-helium-high",
+  "gemini-helium-extra": "gemini-helium-xhigh",
+  "gemini-helium-max": "gemini-helium-xhigh",
   // Gemini 4 Hydrogen. Each rung is its own upstream model id that carries its tier
   // (low|medium|high|xhigh — the catalog's fourth entry is "Extra High"), so tier ids
   // must NOT collapse onto `gemini-4-hydrogen-sonar`: sonar is a separate smaller-output

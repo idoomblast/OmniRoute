@@ -295,6 +295,15 @@ export const DEFAULT_PRICING_FRONTIER = {
       reasoning: 0.6,
       cache_creation: 0.1,
     },
+    // Gemini Helium (2026-12-18, GA free + paid tiers). Same Standard rate as
+    // Gemini 4 Hydrogen: $1.50 in / $7.50 out / $0.075 implicit-cached per 1M.
+    "gemini-helium": {
+      input: 1.5,
+      output: 7.5,
+      cached: 0.075,
+      reasoning: 7.5,
+      cache_creation: 1.5,
+    },
   },
   deepseek: {
     "deepseek-chat": {

@@ -438,13 +438,14 @@ export function filterUserCallableAntigravityModels(
  * tier rows come from last-known-good state rather than this refresh.
  */
 export const DEGRADED_TIER_WARNING =
-  "CLI model discovery failed — Gemini 4 tier models kept from the last successful refresh";
+  "CLI model discovery failed — Gemini tier models kept from the last successful refresh";
 
 /**
- * Re-add the exact Gemini 4 tier ids (Hydrogen/Neon/Carbon/Argon rungs, per the tier
- * table) from the connection's last-known-good rows when a cli sweep failed. Everything
- * else stays exactly as the primary sweep reported: the authoritative profile owns the
- * non-tier catalog, and the supplement can only ever contribute tiers.
+ * Re-add the exact Gemini tier ids (Gemini 4 Hydrogen/Neon/Carbon/Argon rungs and
+ * the Gemini Helium tiers, per the tier table) from the connection's
+ * last-known-good rows when a cli sweep failed. Everything else stays exactly as
+ * the primary sweep reported: the authoritative profile owns the non-tier
+ * catalog, and the supplement can only ever contribute tiers.
  */
 export function mergeLastKnownTiers(
   models: Array<{ id: string; name: string }>,

@@ -147,6 +147,22 @@ export function selectAntigravityQuotaWindowNames(
     }
   }
 
+  // Gemini Helium and the Gemini 4 tier families have the same split: the live
+  // catalog advertises the plain rung id while the quota buckets also carry the
+  // technical `-tiered-<rung>` id. Match them symmetrically so a quota failure on
+  // one form never reads as healthy through the other, and keep the base prefix
+  // so `gemini-4-hydrogen` and `gemini-helium` ids cannot cross-match.
+  if (exactWindows.length === 0) {
+    const tieredMatch = bareModel.match(/^(gemini-(?:helium|4-[a-z]+))-(low|medium|high|xhigh)$/);
+    if (tieredMatch) {
+      const tieredBucket = `${tieredMatch[1]}-tiered-${tieredMatch[2]}`;
+      exactWindows = quotaNames.filter((windowName) => {
+        const bare = windowName.replace(/^(antigravity|agy)\//, "");
+        return bare === tieredBucket;
+      });
+    }
+  }
+
   const aggregateWindows = familyAggregates.filter((key) => quotaNames.includes(key));
   const scoped = [...exactWindows, ...aggregateWindows];
   if (scoped.length > 0) return scoped;

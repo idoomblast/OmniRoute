@@ -392,8 +392,10 @@ export const DEFAULT_PRICING_OAUTH = {
     // `gemini-4-hydrogen-sonar` is priced from LiteLLM gmi/google/gemini-4-hydrogen
     // (the smaller-output surface). Carbon ($2/$10/$0.10) and Neon ($3/$15/$0.15)
     // follow the same LiteLLM rows under gemini/gemini-4-{carbon,neon}, and Argon is
-    // $2/$10/$0.10 (gemini/gemini-4-argon). Without these rows getPricingForModel
-    // ("ag", id) returns null and cost / quota calculations silently fall back to $0.
+    // $2/$10/$0.10 (gemini/gemini-4-argon). Gemini Helium keeps the same $1.50 /
+    // $7.50 / $0.075 rate as Hydrogen (Gemini API pricing page, 2026-12-18). Without
+    // these rows getPricingForModel ("ag", id) returns null and cost / quota
+    // calculations silently fall back to $0.
     "gemini-4-neon-xhigh": {
       input: 3,
       output: 15,
@@ -493,6 +495,36 @@ export const DEFAULT_PRICING_OAUTH = {
       cache_creation: 1.5,
     },
     "gemini-4-hydrogen-sonar": {
+      input: 1.5,
+      output: 7.5,
+      cached: 0.075,
+      reasoning: 7.5,
+      cache_creation: 1.5,
+    },
+    // Gemini Helium (Antigravity Cloud Code, released 2026-12-18): same rate as
+    // Hydrogen across all four rungs.
+    "gemini-helium-xhigh": {
+      input: 1.5,
+      output: 7.5,
+      cached: 0.075,
+      reasoning: 7.5,
+      cache_creation: 1.5,
+    },
+    "gemini-helium-high": {
+      input: 1.5,
+      output: 7.5,
+      cached: 0.075,
+      reasoning: 7.5,
+      cache_creation: 1.5,
+    },
+    "gemini-helium-medium": {
+      input: 1.5,
+      output: 7.5,
+      cached: 0.075,
+      reasoning: 7.5,
+      cache_creation: 1.5,
+    },
+    "gemini-helium-low": {
       input: 1.5,
       output: 7.5,
       cached: 0.075,

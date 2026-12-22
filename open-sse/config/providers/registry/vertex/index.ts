@@ -19,6 +19,7 @@ export const vertexProvider: RegistryEntry = {
   authType: "apikey",
   authHeader: "bearer",
   models: [
+    { id: "gemini-helium", name: "Gemini Helium (Vertex)" },
     { id: "gemini-3.1-pro-preview", name: "Gemini 3.1 Pro Preview (Vertex)" },
     { id: "gemini-3.1-flash-lite", name: "Gemini 3.1 Flash Lite (Vertex)" },
     { id: "gemini-3-flash-preview", name: "Gemini 3 Flash Preview (Vertex)" },

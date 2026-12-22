@@ -42,6 +42,10 @@ const RETIRED_PUBLIC_MODELS = [
 ] as const;
 
 const EXPECTED_LEADING_MODEL_ORDER = [
+  "gemini-helium-xhigh",
+  "gemini-helium-high",
+  "gemini-helium-medium",
+  "gemini-helium-low",
   "gemini-4-hydrogen-xhigh",
   "gemini-4-hydrogen-high",
   "gemini-4-hydrogen-medium",

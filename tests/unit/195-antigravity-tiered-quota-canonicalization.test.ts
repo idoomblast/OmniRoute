@@ -32,3 +32,38 @@ test("an exact public Flash quota window still wins over the technical tiered al
     ["gemini-3.8-flash", "gemini_weekly"]
   );
 });
+
+test("Gemini Helium rung scopes to its matching technical tiered quota window", () => {
+  assert.deepEqual(
+    selectAntigravityQuotaWindowNames(
+      ["gemini-helium-tiered-xhigh", "gemini-4-hydrogen-tiered-xhigh", "gemini_weekly"],
+      "antigravity/gemini-helium-xhigh"
+    ),
+    ["gemini-helium-tiered-xhigh", "gemini_weekly"]
+  );
+});
+
+test("an exact Helium quota window still wins over its technical tiered alias", () => {
+  assert.deepEqual(
+    selectAntigravityQuotaWindowNames(
+      ["gemini-helium-high", "gemini-helium-tiered-high", "gemini_weekly"],
+      "gemini-helium-high"
+    ),
+    ["gemini-helium-high", "gemini_weekly"]
+  );
+});
+
+test("Gemini 4 rung ids scope to their own tiered bucket without crossing families", () => {
+  assert.deepEqual(
+    selectAntigravityQuotaWindowNames(
+      [
+        "gemini-4-hydrogen-tiered-xhigh",
+        "gemini-4-neon-tiered-xhigh",
+        "gemini-helium-tiered-xhigh",
+        "gemini_weekly",
+      ],
+      "antigravity/gemini-4-hydrogen-xhigh"
+    ),
+    ["gemini-4-hydrogen-tiered-xhigh", "gemini_weekly"]
+  );
+});

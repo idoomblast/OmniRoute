@@ -10,6 +10,50 @@
 // ANTIGRAVITY_RETIRED_MODEL_IDS in antigravityModelAliases.ts.
 
 export const ANTIGRAVITY_SHARED_MODELS = Object.freeze([
+  // Gemini Helium — released 2026-12-18 as the Gemini 4 Hydrogen successor, with
+  // no "4" prefix in the id. Google's Antigravity docs list four thinking levels
+  // for it (Low / Medium / High default / Extra -> xhigh in the CLI, e.g.
+  // `--model gemini-helium-xhigh`), and the Gemini API exposes the bare
+  // `gemini-helium` id. Tier ids are served by the cli client profile only,
+  // exactly like the Gemini 4 tier families below — see antigravityThinkingLevels.ts.
+  // Every rung advertises 1048576 maxTokens / 262144 maxOutputTokens in the cli
+  // `:fetchAvailableModels` catalog (probed 2026-12-22).
+  {
+    id: "gemini-helium-xhigh",
+    name: "Gemini Helium (XHigh)",
+    contextLength: 1048576,
+    maxOutputTokens: 262144,
+    supportsReasoning: true,
+    supportsVision: true,
+    toolCalling: true,
+  },
+  {
+    id: "gemini-helium-high",
+    name: "Gemini Helium (High)",
+    contextLength: 1048576,
+    maxOutputTokens: 262144,
+    supportsReasoning: true,
+    supportsVision: true,
+    toolCalling: true,
+  },
+  {
+    id: "gemini-helium-medium",
+    name: "Gemini Helium (Medium)",
+    contextLength: 1048576,
+    maxOutputTokens: 262144,
+    supportsReasoning: true,
+    supportsVision: true,
+    toolCalling: true,
+  },
+  {
+    id: "gemini-helium-low",
+    name: "Gemini Helium (Low)",
+    contextLength: 1048576,
+    maxOutputTokens: 262144,
+    supportsReasoning: true,
+    supportsVision: true,
+    toolCalling: true,
+  },
   // Gemini 4 Hydrogen — one model id per reasoning rung, exactly like Gemini
   // 3.7/3.8. The authoritative catalog (`:fetchAvailableModels` with the cli client
   // profile) advertises Low/Medium/High/Extra High (`xhigh`) as separate ids at

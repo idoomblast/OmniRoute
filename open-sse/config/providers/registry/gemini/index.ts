@@ -22,6 +22,12 @@ export const geminiProvider: RegistryEntry = {
   },
   models: [
     {
+      id: "gemini-helium",
+      name: "Gemini Helium",
+      toolCalling: true,
+      supportsVision: true,
+    },
+    {
       id: "gemini-3.1-pro-preview",
       name: "Gemini 3.1 Pro Preview",
       toolCalling: true,

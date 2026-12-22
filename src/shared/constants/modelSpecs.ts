@@ -279,6 +279,49 @@ export const MODEL_SPECS: Record<string, ModelSpec> = {
     supportsVision: true,
   },
 
+  // ── Gemini Helium (released 2026-12-18, Antigravity Cloud Code / API) ──────
+  // Same tier-in-id shape as Gemini 4 but the product dropped the "4": the live
+  // cli catalog advertises `gemini-helium-{low,medium,high,xhigh}` at 262144
+  // output (1.5.19 probe, 2026-12-22). Default rung is High; `gemini-helium` is
+  // the bare id used by the Gemini API. Tier ids are served by the cli client
+  // profile only (same rule as Gemini 4).
+  "gemini-helium-xhigh": {
+    maxOutputTokens: 262144,
+    contextWindow: 1048576,
+    supportsThinking: true,
+    supportsTools: true,
+    supportsVision: true,
+    aliases: ["gemini-helium-extra", "gemini-helium-max"],
+  },
+  "gemini-helium-high": {
+    maxOutputTokens: 262144,
+    contextWindow: 1048576,
+    supportsThinking: true,
+    supportsTools: true,
+    supportsVision: true,
+  },
+  "gemini-helium-medium": {
+    maxOutputTokens: 262144,
+    contextWindow: 1048576,
+    supportsThinking: true,
+    supportsTools: true,
+    supportsVision: true,
+  },
+  "gemini-helium-low": {
+    maxOutputTokens: 262144,
+    contextWindow: 1048576,
+    supportsThinking: true,
+    supportsTools: true,
+    supportsVision: true,
+  },
+  "gemini-helium": {
+    maxOutputTokens: 262144,
+    contextWindow: 1048576,
+    supportsThinking: true,
+    supportsTools: true,
+    supportsVision: true,
+  },
+
   // ── Gemini 4 Neon / Carbon / Argon (same live tier surface) ──────
   // One spec per rung: the tier lives in the model id, so none of these carry a
   // `defaultThinkingBudget` — a budget forwarded alongside the id can contradict it

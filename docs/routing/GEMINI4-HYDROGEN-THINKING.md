@@ -48,8 +48,10 @@ The fourth rung is **`xhigh`**, displayed as "Extra High" — that is the app's
 2. **The tier ids are served by the cli client profile only.** With the ide profile
    (OmniRoute's connection default) all four ids answer 404 "Requested entity was
    not found" and are absent from the ide catalog entirely (ide sees 17 models, cli
-   sees 26). The same applies to the CLI version: **1.2.8+** serves the tier ids,
-   1.2.7 and below 404. `ANTIGRAVITY_CLI_FALLBACK_VERSION` is therefore `1.2.8`.
+   sees 26). The same applies to the CLI version: **1.2.8+** serves the Gemini 4
+   tier ids, 1.2.7 and below 404. `ANTIGRAVITY_CLI_FALLBACK_VERSION` is therefore
+   `1.2.8` (Gemini Helium ids are served by the same 1.6.x line; see
+   `GEMINI-HELIUM-THINKING.md`).
 
 Carbon/Argon/Neon exist in the catalog only as `gemini-4-carbon-disabled`,
 `gemini-4-argon-disabled`, `gemini-4-neon-disabled` — not callable.

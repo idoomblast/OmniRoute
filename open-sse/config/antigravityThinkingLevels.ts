@@ -29,6 +29,12 @@
 //     "Thinking level XHIGH is not supported for this model". So the id set stays an
 //     exact enumeration and tier fields are still stripped before dispatch.
 //
+// Gemini Helium (released 2026-12-18) uses the same tier-in-id contract without
+// the "4" prefix: `gemini-helium-{low,medium,high,xhigh}`, all at 262144 output
+// (cli 1.5.19 `:fetchAvailableModels`, probed 2026-12-22). Like the Gemini 4
+// families, the separate `-tiered-*` role-backing ids are NOT rungs of the plain
+// family and stay out of the tier set.
+
 // Consequences for the executor: a Gemini 4 tier id must reach the upstream with
 // the cli profile, must keep its own model id (never resolve onto `-sonar`), and
 // must not be handed a tier `thinkingLevel`/`thinkingBudget` that contradicts the id.
@@ -42,6 +48,16 @@ export const ANTIGRAVITY_GEMINI4_TIER_MODELS = Object.freeze({
 } as const);
 
 export type AntigravityGemini4Tier = keyof typeof ANTIGRAVITY_GEMINI4_TIER_MODELS;
+
+/** Client-facing tier suffix -> the Gemini Helium rung that implements it. */
+export const ANTIGRAVITY_GEMINI_HELIUM_TIER_MODELS = Object.freeze({
+  low: "gemini-helium-low",
+  medium: "gemini-helium-medium",
+  high: "gemini-helium-high",
+  xhigh: "gemini-helium-xhigh",
+} as const);
+
+export type AntigravityGeminiHeliumTier = keyof typeof ANTIGRAVITY_GEMINI_HELIUM_TIER_MODELS;
 
 /** Tier suffixes in ascending order, as advertised by the catalog. */
 export const ANTIGRAVITY_GEMINI4_TIER_SUFFIXES = Object.freeze([
@@ -67,12 +83,12 @@ export const ANTIGRAVITY_GEMINI4_FAMILY_TIERS = Object.freeze({
   argon: Object.freeze(["low", "medium", "high"] as const),
 } as const);
 
-export type AntigravityGemini4Family = keyof typeof ANTIGRAVITY_GEMINI4_FAMILY_TIERS;
+export type AntigravityGemini4Family = keyof typeof ANTIGRAVITY_GEMINI4_FAMILY_TIERS | "helium";
 
 /**
- * Every callable Gemini 4 tier id across all families. Model ids carrying a reasoning
- * tier baked into the name need the cli surface, and must not be rewritten onto
- * another id or handed a contradicting level.
+ * Every callable tier-in-id model across the Gemini 4 families and Gemini Helium.
+ * Model ids carrying a reasoning tier baked into the name need the cli surface, and
+ * must not be rewritten onto another id or handed a contradicting level.
  */
 const GEMINI4_TIER_MODEL_IDS: ReadonlySet<string> = new Set(
   Object.entries(ANTIGRAVITY_GEMINI4_FAMILY_TIERS).flatMap(([family, tiers]) =>
@@ -80,9 +96,14 @@ const GEMINI4_TIER_MODEL_IDS: ReadonlySet<string> = new Set(
   )
 );
 
+const GEMINI_HELIUM_TIER_MODEL_IDS: ReadonlySet<string> = new Set(
+  Object.values(ANTIGRAVITY_GEMINI_HELIUM_TIER_MODELS)
+);
+
 export function isAntigravityGemini4TierModel(modelId: string | null | undefined): boolean {
   if (typeof modelId !== "string") return false;
-  return GEMINI4_TIER_MODEL_IDS.has(modelId.trim().split("/").pop() ?? "");
+  const bare = (modelId.trim().split("/").pop() ?? "").toLowerCase();
+  return GEMINI4_TIER_MODEL_IDS.has(bare) || GEMINI_HELIUM_TIER_MODEL_IDS.has(bare);
 }
 
 /**
@@ -103,14 +124,22 @@ export function isDisabledAntigravityModelId(modelId: string | null | undefined)
 
 /**
  * Split a tier id into its family and rung, or null when the id is not a callable
- * tier id. `gemini-4-hydrogen-sonar`, the `-tiered-*` variants, bare family ids, and
- * rungs a family does not serve (`gemini-4-argon-xhigh`) all return null.
+ * tier id. `gemini-4-hydrogen-sonar`, the `-tiered-*` variants, bare family
+ * ids, and rungs a family does not serve (`gemini-4-argon-xhigh`) all return null.
+ * Gemini Helium's four rungs (`gemini-helium-{low,medium,high,xhigh}`) parse to
+ * family `helium` with their rung.
  */
 export function parseAntigravityGemini4TierModelId(
   modelId: string | null | undefined
 ): { family: AntigravityGemini4Family; tier: string } | null {
   if (!isAntigravityGemini4TierModel(modelId)) return null;
   const bare = (modelId as string).trim().split("/").pop()!.toLowerCase();
+  if (bare.startsWith("gemini-helium-")) {
+    return {
+      family: "helium",
+      tier: bare.slice("gemini-helium-".length),
+    };
+  }
   const rest = bare.slice("gemini-4-".length);
   const separator = rest.lastIndexOf("-");
   if (separator <= 0) return null;
@@ -166,10 +195,11 @@ export function antigravityGemini4TierModelForTier(tier: string | null | undefin
 /**
  * The client profile that can actually serve this model.
  *
- * Returns `"cli"` for the Gemini 4 tier ids because the ide surface answers 404 for
- * them, and null for everything else so the caller keeps the configured profile.
- * Deliberately narrow: only the ids proven ide-incompatible are forced, so a
- * connection's fingerprint stays stable for every other model.
+ * Returns `"cli"` for the Gemini 4 / Gemini Helium tier ids because the ide
+ * surface answers 404 for them, and null for everything else so the caller keeps
+ * the configured profile. Deliberately narrow: only the ids proven
+ * ide-incompatible are forced, so a connection's fingerprint stays stable for
+ * every other model.
  */
 export function resolveAntigravityClientProfileForModel(
   modelId: string | null | undefined
