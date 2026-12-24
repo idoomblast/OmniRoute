@@ -23,8 +23,12 @@ import {
   noteFreeTierOutcome,
   prepareFreeTierRequest,
   rebuildJsonFromForcedStream,
+  resolveFreeTierCredential,
+  resolveGatedCredential,
   surfaceFromBaseUrl,
 } from "./opencodeFreeTierContract.ts";
+import { dropInjectedToolCalls } from "./opencodeInjectedToolFilter.ts";
+import { applyRelayHeaders, freeTierDispatchBase } from "./opencodeRelay.ts";
 import {
   handleLoopFreeTierRefusal,
   retryFreeTierRefusalWithObservedTools,
@@ -314,16 +318,17 @@ export class OpencodeExecutor extends BaseExecutor {
   ): Awaited<ReturnType<BaseExecutor["execute"]>> {
     const attempt = attemptFor(input.body);
     noteFreeTierOutcome(attempt, "response" in result && !!result.response?.ok);
-    if (input.stream) return result;
-    if (!("response" in result) || !result.response) return result;
+    const filtered = dropInjectedToolCalls(result, attempt?.injectedToolNames);
+    if (input.stream) return filtered;
+    if (!("response" in filtered) || !filtered.response) return filtered;
     // Non-null exactly when the contract applied: stands in for a surface/model guard.
-    if (!attempt) return result;
+    if (!attempt) return filtered;
     const response = rebuildJsonFromForcedStream(
-      result.response,
+      filtered.response,
       this._requestFormat,
       attempt.model
     );
-    return response === result.response ? result : { ...result, response };
+    return response === filtered.response ? filtered : { ...filtered, response };
   }
 
   async execute(input: ExecuteInput) {
@@ -454,7 +459,8 @@ export class OpencodeExecutor extends BaseExecutor {
     void urlIndex;
     void credentials;
 
-    const base = this.config.baseUrl;
+    const gated = Boolean(model) && isGatedFreeTierRequest(this._surface(), this.provider, model);
+    const base = gated ? freeTierDispatchBase() : this.config.baseUrl;
     switch (this._requestFormat) {
       case "claude":
         return `${base}/messages`;
@@ -476,11 +482,14 @@ export class OpencodeExecutor extends BaseExecutor {
     body?: unknown
   ) {
     const headers: Record<string, string> = { "Content-Type": "application/json" };
+    const gatedScope =
+      Boolean(model) && isGatedFreeTierRequest(this._surface(), this.provider, model);
+    const freeTier = gatedScope ? resolveFreeTierCredential() : null;
     // #8467: honor Extra API Keys rotation via BaseExecutor.resolveEffectiveKey.
     // Fall back to accessToken only when no apiKey/extras resolve to a key.
-    const key = credentials
-      ? this.resolveEffectiveKey(credentials) || credentials.accessToken
-      : undefined;
+    const key = resolveGatedCredential(freeTier, () =>
+      credentials ? this.resolveEffectiveKey(credentials) || credentials.accessToken : undefined
+    );
 
     if (key) {
       if (this._requestFormat === "claude") {
@@ -499,8 +508,6 @@ export class OpencodeExecutor extends BaseExecutor {
     // rebuilding the JSON body from the event stream — the path chatCore already takes for
     // any buffered event-stream response. Announcing the stream here keeps that buffering an
     // expected outcome rather than a warning.
-    const gatedScope =
-      Boolean(model) && isGatedFreeTierRequest(this._surface(), this.provider, model);
     if (stream || gatedScope) {
       headers["Accept"] = "text/event-stream";
     }
@@ -521,8 +528,10 @@ export class OpencodeExecutor extends BaseExecutor {
         synthesizeRequestId: true,
         cliDefaults,
         sessionBody: projectOpencodeSessionBody(body),
+        reencodeSession: gatedScope,
       });
     }
+    if (gatedScope) applyRelayHeaders(headers);
 
     void model;
 

@@ -6,9 +6,10 @@
  * runtime/bun/<semver>`. Upstream validates this CLI identity on the free
  * tier; a bare `opencode` or a stale pin rots on every release, so the
  * `<semver>` resolves live from the npm registry JSON API
- * (`opencode-ai/latest`) — plain HTTPS fetch, NO npm binary needed, so
- * machines without npm work fine. Offline or registry blocked → the pin below
- * stays valid and `OPENCODE_USER_AGENT` still overrides everything.
+ * (`@opencode/cli/latest`, the OpenCode 2.x CLI package; the legacy 1.x
+ * `opencode-ai` line stopped at 1.19.6) — plain HTTPS fetch, NO npm binary
+ * needed, so machines without npm work fine. Offline or registry blocked → the
+ * pin below stays valid and `OPENCODE_USER_AGENT` still overrides everything.
  *
  * Sync header synthesis (`getCachedOpencodeCliVersion`) is pure and never
  * networks — cold/offline returns the pin. `resolveOpencodeCliDefaults()` (in
@@ -17,10 +18,10 @@
  * cache in background and later requests send the live version.
  */
 
-const NPM_OPENCODE_LATEST_URL = "https://registry.npmjs.org/opencode-ai/latest";
+const NPM_OPENCODE_LATEST_URL = "https://registry.npmjs.org/@opencode/cli/latest";
 
 /** Cold/offline fallback. Bump when the pin visibly lags the registry. */
-export const OPENCODE_CLI_VERSION_FALLBACK = "1.18.31";
+export const OPENCODE_CLI_VERSION_FALLBACK = "2.6.7";
 
 export const OPENCODE_CLI_VERSION_TTL_MS = 6 * 60 * 60 * 1000;
 

@@ -357,6 +357,20 @@ export async function registerNodejs(): Promise<void> {
     console.log("[STARTUP] Batch processor started");
   }
 
+  // OpenCode free-tier Bun relay: self-gated on OPENCODE_FREE_TIER_RELAY_URL. Never fatal.
+  try {
+    const { startOpencodeFreeRelay } = await import("@/lib/opencodeFreeRelay");
+    const relayResult = await startOpencodeFreeRelay();
+    if (relayResult.status !== "disabled") {
+      console.log(
+        `[STARTUP] OpenCode free relay: ${relayResult.status} ${relayResult.detail ?? ""}`
+      );
+    }
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : String(err);
+    console.warn("[STARTUP] OpenCode free relay failed to start (non-fatal):", msg);
+  }
+
   try {
     const [
       { migrateCodexConnectionDefaultsFromLegacySettings },

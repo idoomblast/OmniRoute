@@ -167,6 +167,13 @@ ENV OMNIROUTE_MIGRATIONS_DIR=/app/migrations
 # it explicitly. The HEALTHCHECK CMD references it as `node healthcheck.mjs`.
 COPY --from=builder /app/scripts/dev/healthcheck.mjs ./healthcheck.mjs
 
+# OpenCode free-tier Bun relay: the upstream answers 429 to Node/undici fetch and 200 to
+# Bun's native fetch, so a small local relay (scripts/ops/opencode-free-relay.ts, standalone
+# with no repo imports) runs on Bun. The server auto-spawns it on loopback when
+# OPENCODE_FREE_TIER_RELAY_URL is set.
+COPY --from=oven/bun:1.4.0 /usr/local/bin/bun /usr/local/bin/bun
+COPY --chown=node:node scripts/ops/opencode-free-relay.ts ./scripts/ops/opencode-free-relay.ts
+
 # Hand /app over to the baked-in `node` non-root user (UID/GID 1000) so the
 # runtime process never holds root privileges. The chown happens after all
 # COPYs so it covers files originally owned by root in the builder stage.

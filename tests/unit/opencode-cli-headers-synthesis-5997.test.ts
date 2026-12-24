@@ -27,7 +27,10 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { forwardOpencodeClientHeaders } from "../../open-sse/utils/opencodeHeaders.ts";
+import {
+  DEFAULT_OPENCODE_USER_AGENT,
+  forwardOpencodeClientHeaders,
+} from "../../open-sse/utils/opencodeHeaders.ts";
 import { OpencodeExecutor } from "../../open-sse/executors/opencode.ts";
 
 // Since 2026-09-17 the free tier requires the canonical OpenCode id shapes; a UUID is
@@ -44,7 +47,11 @@ const CLI_DEFAULTS = { userAgent: "opencode/1.18.31", client: "cli", project: "d
 // PR #10571's new synthesized defaults for OpencodeExecutor.buildHeaders() itself.
 // The user-agent default carries a version since 2026-09-17: the free tier refuses a
 // bare `opencode` and answers 426 below version 1.17.
-const OPENCODE_DEFAULTS = { userAgent: "opencode/1.18.31", client: "desktop", project: "global" };
+const OPENCODE_DEFAULTS = {
+  userAgent: DEFAULT_OPENCODE_USER_AGENT,
+  client: "desktop",
+  project: "global",
+};
 
 function withEnv(key: string, value: string | undefined, fn: () => void) {
   const saved = process.env[key];

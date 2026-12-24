@@ -1,65 +1,26 @@
 /**
- * opencodeQuotaFetcher.ts — OpenCode Go / OpenCode / OpenCode Zen Quota Fetcher
+ * OpenCode Go / OpenCode / OpenCode Zen quota fetcher.
  *
- * Implements QuotaFetcher for the opencode-go, opencode, and opencode-zen providers
- * (quotaPreflight.ts + quotaMonitor.ts).
+ * The official API exposes rolling, weekly, and monthly usage percentages:
+ *   GET https://opencode.ai/zen/go/v1/usage
+ *   Authorization: Bearer <apiKey>
  *
- * OpenCode Go has THREE independent quota windows per subscription:
- *   - 5-hour (rolling):  $12 of usage
- *   - Weekly:            $30 of usage
- *   - Monthly:           $60 of usage
- *
- * Upstream endpoints:
- *   - opencode-go: GET https://opencode.ai/console/api/go/status
- *       Auth: `__Host-console_session` cookie + `x-org-id: wrk_...`
- *       Response: access.meters.{fiveHour,week,month} (micro-cents)
- *   - opencode / opencode-zen: GET https://opencode.ai/zen/go/v1/quota
- *       Auth: Bearer <apiKey> (still HTTP 404 upstream — no public API yet)
- *
- * The console status endpoint is cookie-only: the API key authenticates
- * chat/models, not the console. Configure the workspace id + console session
- * cookie on the connection (or via OPENCODE_GO_WORKSPACE_ID /
- * OPENCODE_GO_AUTH_COOKIE) to enable quota for opencode-go.
- *
- * On a 404 response we log ONE console.warn (latched per process — not per
- * request) pointing at the upstream tracking issues, then cache the
- * "endpoint unavailable" result for 5 minutes to avoid hammering. On any other
- * non-200 / parse failure we return null (fail-open) silently. The first
- * call from each server boot is what the operator is most likely to see, so
- * we make it count.
- *
- * Cache: in-memory TTL (60s for success, 5 min for 404).
- *
- * Override: set OMNIROUTE_OPENCODE_QUOTA_URL to a working endpoint. If
- * OpenCode ships a public endpoint (likely in the form of the merged PR
- * #16513), the maintainer can update the default.
- *
- * Registration: call registerOpencodeQuotaFetcher() once at server startup.
+ * Successful responses are cached for 60 seconds. Network, HTTP, and response
+ * parsing failures remain fail-open so quota checks never block on missing data.
  */
 
 import { registerQuotaFetcher, registerQuotaWindows, type QuotaInfo } from "./quotaPreflight.ts";
 import { registerMonitorFetcher } from "./quotaMonitor.ts";
 import { throttleQuotaFetch } from "./quotaFetchThrottle.ts";
-import {
-  fetchOpenCodeGoStatus,
-  resolveOpenCodeGoStatusConfig,
-  type OpenCodeGoMeter,
-  type OpenCodeGoStatus,
-} from "./opencodeGoStatus.ts";
+import { fetchWithConnectionProxy } from "./connectionProxyFetch.ts";
+import { buildOpencodeBackgroundHeaders } from "../utils/opencodeHeaders.ts";
 
-// OpenCode quota endpoint — same key works across opencode, opencode-go, opencode-zen
-// Default points at /zen/go/v1/quota which returns 404 today (no public quota API yet,
-// tracked in anomalyco/opencode#16017).  Set OMNIROUTE_OPENCODE_QUOTA_URL to override.
 const OPENCODE_QUOTA_URL =
-  process.env.OMNIROUTE_OPENCODE_QUOTA_URL ?? "https://opencode.ai/zen/go/v1/quota";
+  process.env.OMNIROUTE_OPENCODE_QUOTA_URL ?? "https://opencode.ai/zen/go/v1/usage";
 
-// Cache TTL — matches Codex / DeepSeek / Bailian pattern (60s)
 const CACHE_TTL_MS = 60_000;
-// TTL for cached "endpoint unavailable" results (404) — longer to avoid hammering
-// a non-existent endpoint
-const NO_ENDPOINT_TTL_MS = 5 * 60_000; // 5 minutes
 
-// Window keys as surfaced to the dashboard and quota-window registry
+// Window keys surfaced to the quota UI and quota-window registry
 export const OPENCODE_WINDOW_5H = "window_5h";
 export const OPENCODE_WINDOW_WEEKLY = "window_weekly";
 export const OPENCODE_WINDOW_MONTHLY = "window_monthly";
@@ -73,14 +34,22 @@ export interface OpencodeTripleWindowQuota extends QuotaInfo {
 }
 
 interface CacheEntry {
-  quota: OpencodeTripleWindowQuota | null;
+  quota: OpencodeTripleWindowQuota;
   fetchedAt: number;
-  /** true when quota is null because the upstream endpoint returned 404 */
-  noEndpoint?: boolean;
+  apiKey: string;
 }
 
-// In-memory cache: connectionId → { quota, fetchedAt }
+// In-memory cache: connectionId → successful quota bound to its normalized API key
 const quotaCache = new Map<string, CacheEntry>();
+
+function normalizeApiKey(connection?: Record<string, unknown>): string {
+  return typeof connection?.apiKey === "string"
+    ? connection.apiKey
+        .trim()
+        .replace(/^Bearer\s+/i, "")
+        .trim()
+    : "";
+}
 
 // One-time 404 warning per URL (avoids spamming on every request)
 const _warned404Urls = new Set<string>();
@@ -117,188 +86,125 @@ if (typeof _cacheCleanup === "object" && "unref" in _cacheCleanup) {
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
-function toNumber(value: unknown, fallback = 0): number {
-  if (typeof value === "number" && Number.isFinite(value)) return value;
-  if (typeof value === "string") {
-    const parsed = parseFloat(value);
-    if (Number.isFinite(parsed)) return parsed;
-  }
-  return fallback;
-}
-
 function toRecord(value: unknown): Record<string, unknown> {
   return value && typeof value === "object" && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : {};
 }
 
-function parseWindowResetAt(window: Record<string, unknown>): string | null {
-  const resetAt = toNumber(window["reset_at"] ?? window["resetAt"], 0);
-  if (resetAt > 0) {
-    // Unix timestamp in seconds (< 1e12) or milliseconds (>= 1e12)
-    return new Date(resetAt < 1e12 ? resetAt * 1000 : resetAt).toISOString();
-  }
-  const resetAfterSeconds = toNumber(
-    window["reset_after_seconds"] ?? window["resetAfterSeconds"],
-    0
-  );
-  if (resetAfterSeconds > 0) {
-    return new Date(Date.now() + resetAfterSeconds * 1000).toISOString();
-  }
-  return null;
-}
+type ParsedUsageWindow = {
+  percentUsed: number;
+  resetAt: string;
+  limitReached: boolean;
+};
 
-function parseWindowPercent(window: Record<string, unknown>): number {
-  const used = toNumber(window["used"] ?? window["used_amount"], 0);
-  const limit = toNumber(window["limit"] ?? window["limit_amount"], 0);
-  if (limit <= 0) return 0;
-  return Math.max(0, Math.min(1, used / limit));
-}
+function parseUsageWindow(value: unknown): ParsedUsageWindow | null {
+  const window = toRecord(value);
+  const { status, percent, resetsAt } = window;
+  if (
+    (status !== "ok" && status !== "rate-limited") ||
+    typeof percent !== "number" ||
+    !Number.isFinite(percent) ||
+    percent < 0 ||
+    percent > 100 ||
+    typeof resetsAt !== "string" ||
+    !resetsAt ||
+    !Number.isFinite(Date.parse(resetsAt))
+  ) {
+    return null;
+  }
 
-// ─── Response Parser ──────────────────────────────────────────────────────────
+  return {
+    percentUsed: status === "rate-limited" ? 1 : percent / 100,
+    resetAt: resetsAt,
+    limitReached: status === "rate-limited" || percent === 100,
+  };
+}
 
 function parseOpencodeQuotaResponse(data: unknown): OpencodeTripleWindowQuota | null {
-  const obj = toRecord(data);
-  const quotaObj = toRecord(obj["quota"] ?? obj["data"] ?? obj["usage"]);
+  const usage = toRecord(toRecord(data).usage);
+  const rolling = parseUsageWindow(usage.rolling);
+  const weekly = parseUsageWindow(usage.weekly);
+  const monthly = parseUsageWindow(usage.monthly);
+  if (!rolling || !weekly || !monthly) return null;
 
-  // Look for windows under various possible keys
-  const w5h = toRecord(
-    quotaObj[OPENCODE_WINDOW_5H] ?? quotaObj["5h"] ?? quotaObj["hourly"] ?? quotaObj["short"]
+  const window5h = { percentUsed: rolling.percentUsed, resetAt: rolling.resetAt };
+  const windowWeekly = { percentUsed: weekly.percentUsed, resetAt: weekly.resetAt };
+  const windowMonthly = { percentUsed: monthly.percentUsed, resetAt: monthly.resetAt };
+  const worstPercent = Math.max(
+    window5h.percentUsed,
+    windowWeekly.percentUsed,
+    windowMonthly.percentUsed
   );
-  const wWeekly = toRecord(
-    quotaObj[OPENCODE_WINDOW_WEEKLY] ?? quotaObj["weekly"] ?? quotaObj["week"] ?? quotaObj["wk"]
-  );
-  const wMonthly = toRecord(
-    quotaObj[OPENCODE_WINDOW_MONTHLY] ?? quotaObj["monthly"] ?? quotaObj["month"] ?? quotaObj["mo"]
-  );
-
-  const has5h = Object.keys(w5h).length > 0;
-  const hasWeekly = Object.keys(wWeekly).length > 0;
-  const hasMonthly = Object.keys(wMonthly).length > 0;
-
-  // Need at least one window to be meaningful
-  if (!has5h && !hasWeekly && !hasMonthly) return null;
-
-  const percent5h = has5h ? parseWindowPercent(w5h) : 0;
-  const percentWeekly = hasWeekly ? parseWindowPercent(wWeekly) : 0;
-  const percentMonthly = hasMonthly ? parseWindowPercent(wMonthly) : 0;
-
-  const resetAt5h = has5h ? parseWindowResetAt(w5h) : null;
-  const resetAtWeekly = hasWeekly ? parseWindowResetAt(wWeekly) : null;
-  const resetAtMonthly = hasMonthly ? parseWindowResetAt(wMonthly) : null;
-
-  const worstPercent = Math.max(percent5h, percentWeekly, percentMonthly);
-  const limitReached =
-    Boolean(obj["limit_reached"] ?? quotaObj["limit_reached"]) || worstPercent >= 1;
-
-  // Dominant reset: pick the window with the worst usage
-  let dominantResetAt: string | null = null;
-  if (worstPercent === percent5h) {
-    dominantResetAt = resetAt5h ?? resetAtWeekly ?? resetAtMonthly;
-  } else if (worstPercent === percentWeekly) {
-    dominantResetAt = resetAtWeekly ?? resetAt5h ?? resetAtMonthly;
-  } else {
-    dominantResetAt = resetAtMonthly ?? resetAtWeekly ?? resetAt5h;
-  }
-
-  const window5h = { percentUsed: percent5h, resetAt: resetAt5h };
-  const windowWeekly = { percentUsed: percentWeekly, resetAt: resetAtWeekly };
-  const windowMonthly = { percentUsed: percentMonthly, resetAt: resetAtMonthly };
-
-  const windows: Record<string, { percentUsed: number; resetAt: string | null }> = {};
-  if (has5h) windows[OPENCODE_WINDOW_5H] = window5h;
-  if (hasWeekly) windows[OPENCODE_WINDOW_WEEKLY] = windowWeekly;
-  if (hasMonthly) windows[OPENCODE_WINDOW_MONTHLY] = windowMonthly;
+  const dominantResetAt =
+    worstPercent === window5h.percentUsed
+      ? window5h.resetAt
+      : worstPercent === windowWeekly.percentUsed
+        ? windowWeekly.resetAt
+        : windowMonthly.resetAt;
 
   return {
     used: worstPercent * 100,
     total: 100,
     percentUsed: worstPercent,
     resetAt: dominantResetAt,
-    windows,
+    windows: {
+      [OPENCODE_WINDOW_5H]: window5h,
+      [OPENCODE_WINDOW_WEEKLY]: windowWeekly,
+      [OPENCODE_WINDOW_MONTHLY]: windowMonthly,
+    },
     window5h,
     windowWeekly,
     windowMonthly,
-    limitReached,
+    limitReached: rolling.limitReached || weekly.limitReached || monthly.limitReached,
   };
 }
 
 // ─── Core Fetcher ─────────────────────────────────────────────────────────────
-
 /**
  * Fetch current quota for an OpenCode connection.
- * Returns percentUsed = max(5h%, weekly%, monthly%) — worst-case across all windows.
- *
- * Defensive implementation: returns null on any non-200 / parse failure (fail-open).
- * See module-level JSDoc for upstream API stability note.
- *
- * @param connectionId - Connection ID from the DB (used for cache keying)
- * @param connection - Optional connection snapshot with apiKey
- * @returns OpencodeTripleWindowQuota or null if fetch fails / no credentials
+ * Returns null on missing credentials, HTTP errors, malformed responses, and
+ * network failures so callers preserve fail-open behavior.
  */
 export async function fetchOpencodeQuota(
   connectionId: string,
   connection?: Record<string, unknown>
 ): Promise<OpencodeTripleWindowQuota | null> {
-  // Check cache first
+  const apiKey = normalizeApiKey(connection);
+  if (!apiKey) return null;
+
   const cached = quotaCache.get(connectionId);
-  if (cached) {
-    // 404 sentinel — use longer TTL to avoid hammering a non-existent endpoint
-    if (cached.noEndpoint && Date.now() - cached.fetchedAt < NO_ENDPOINT_TTL_MS) {
-      return null;
-    }
-    if (cached.quota !== null && Date.now() - cached.fetchedAt < CACHE_TTL_MS) {
-      return cached.quota;
-    }
-  }
-
-  // Extract API key from connection
-  const apiKey =
-    typeof connection?.apiKey === "string" && connection.apiKey.trim().length > 0
-      ? connection.apiKey
-      : null;
-
-  if (!apiKey) {
-    return null;
+  if (cached && cached.apiKey === apiKey && Date.now() - cached.fetchedAt < CACHE_TTL_MS) {
+    return cached.quota;
   }
 
   try {
-    // #6911: space concurrent upstream quota fetches (mirrors codexQuotaFetcher.ts).
     await throttleQuotaFetch();
-    const response = await fetch(OPENCODE_QUOTA_URL, {
+    const response = await fetchWithConnectionProxy(connectionId, OPENCODE_QUOTA_URL, {
       method: "GET",
       headers: {
         Authorization: `Bearer ${apiKey}`,
         "Content-Type": "application/json",
         Accept: "application/json",
+        // OpenCode operator warning: background calls on the bare runtime UA
+        // ("Bun fetch") without x-opencode-session are flagged, with hard
+        // errors announced from 2026-09-06. Send the CLI identity + a stable
+        // per-connection session fingerprint (see buildOpencodeBackgroundHeaders).
+        ...buildOpencodeBackgroundHeaders({ seed: connectionId }),
       },
       signal: AbortSignal.timeout(8_000),
     });
+    if (!response) return null;
 
     if (!response.ok) {
-      if (response.status === 404) {
-        // Upstream doesn't expose this endpoint. Warn once per URL per process so
-        // operators know the dashboard will be empty for opencode-go connections.
-        // Cache a 404 sentinel for NO_ENDPOINT_TTL_MS to avoid hammering.
-        // See opencode issues #10448, #16017, #18648, #31084.
-        if (!_warned404Urls.has(OPENCODE_QUOTA_URL)) {
-          _warned404Urls.add(OPENCODE_QUOTA_URL);
-          console.warn(
-            `[opencodeQuotaFetcher] ${OPENCODE_QUOTA_URL} returned 404 — opencode-go usage API is not yet public. ` +
-              `Set OMNIROUTE_OPENCODE_QUOTA_URL to a working endpoint, or follow ` +
-              `https://github.com/anomalyco/opencode/issues/16017 for upstream status.`
-          );
-        }
-        quotaCache.set(connectionId, {
-          quota: null,
-          fetchedAt: Date.now(),
-          noEndpoint: true,
-        });
-        return null;
+      if (response.status === 404 && !_warned404Urls.has(OPENCODE_QUOTA_URL)) {
+        _warned404Urls.add(OPENCODE_QUOTA_URL);
+        console.warn(
+          `[opencodeQuotaFetcher] Official usage endpoint ${OPENCODE_QUOTA_URL} returned 404. ` +
+            "Verify OMNIROUTE_OPENCODE_QUOTA_URL when using a relay or test server."
+        );
       }
-      if (response.status === 401 || response.status === 403) {
-        quotaCache.delete(connectionId);
-      }
+      if (response.status === 401 || response.status === 403) quotaCache.delete(connectionId);
       return null;
     }
 
@@ -306,104 +212,17 @@ export async function fetchOpencodeQuota(
     try {
       data = await response.json();
     } catch {
-      // Malformed JSON — fail open
       return null;
     }
 
     const quota = parseOpencodeQuotaResponse(data);
     if (!quota) return null;
 
-    // Store in cache
-    quotaCache.set(connectionId, { quota, fetchedAt: Date.now() });
+    quotaCache.set(connectionId, { quota, fetchedAt: Date.now(), apiKey });
     return quota;
   } catch {
-    // Network error, timeout, etc. — fail open
     return null;
   }
-}
-
-// ─── OpenCode Go console status (cookie auth) ─────────────────────────────────
-
-const CONSOLE_CACHE_SUFFIX = ":console";
-
-function toQuotaWindow(meter: OpenCodeGoMeter | null) {
-  return {
-    percentUsed: meter ? meter.percentUsed : 0,
-    resetAt: meter ? meter.resetAt : null,
-  };
-}
-
-function buildTripleWindowFromStatus(status: OpenCodeGoStatus): OpencodeTripleWindowQuota {
-  const window5h = toQuotaWindow(status.session);
-  const windowWeekly = toQuotaWindow(status.weekly);
-  const windowMonthly = toQuotaWindow(status.monthly);
-
-  const worstPercent = Math.max(
-    window5h.percentUsed,
-    windowWeekly.percentUsed,
-    windowMonthly.percentUsed
-  );
-
-  const windows: Record<string, { percentUsed: number; resetAt: string | null }> = {};
-  if (status.session) windows[OPENCODE_WINDOW_5H] = window5h;
-  if (status.weekly) windows[OPENCODE_WINDOW_WEEKLY] = windowWeekly;
-  if (status.monthly) windows[OPENCODE_WINDOW_MONTHLY] = windowMonthly;
-
-  let dominantResetAt: string | null = null;
-  if (worstPercent === window5h.percentUsed) {
-    dominantResetAt = window5h.resetAt ?? windowWeekly.resetAt ?? windowMonthly.resetAt;
-  } else if (worstPercent === windowWeekly.percentUsed) {
-    dominantResetAt = windowWeekly.resetAt ?? window5h.resetAt ?? windowMonthly.resetAt;
-  } else {
-    dominantResetAt = windowMonthly.resetAt ?? windowWeekly.resetAt ?? window5h.resetAt;
-  }
-
-  return {
-    used: worstPercent * 100,
-    total: 100,
-    percentUsed: worstPercent,
-    resetAt: dominantResetAt,
-    windows,
-    window5h,
-    windowWeekly,
-    windowMonthly,
-    limitReached: status.limitReached,
-  };
-}
-
-/**
- * opencode-go quota via the console status API (cookie auth).
- *
- * The console session (`__Host-console_session`) is the only credential that
- * can read `access.meters`; the API key is chat-only. When no console
- * credentials are configured we fall back to the legacy API-key endpoint so
- * existing deployments keep their previous behavior.
- */
-export async function fetchOpencodeGoQuota(
-  connectionId: string,
-  connection?: Record<string, unknown>
-): Promise<OpencodeTripleWindowQuota | null> {
-  const cacheKey = `${connectionId}${CONSOLE_CACHE_SUFFIX}`;
-  const cached = quotaCache.get(cacheKey);
-  if (cached?.quota && Date.now() - cached.fetchedAt < CACHE_TTL_MS) {
-    return cached.quota;
-  }
-
-  const providerSpecificData =
-    connection && typeof connection.providerSpecificData === "object"
-      ? (connection.providerSpecificData as Record<string, unknown>)
-      : undefined;
-  const config = resolveOpenCodeGoStatusConfig(providerSpecificData);
-  if (config.state === "configured") {
-    const result = await fetchOpenCodeGoStatus(config);
-    if (result.ok) {
-      const quota = buildTripleWindowFromStatus(result.status);
-      quotaCache.set(cacheKey, { quota, fetchedAt: Date.now() });
-      return quota;
-    }
-  }
-
-  return fetchOpencodeQuota(connectionId, connection);
 }
 
 // ─── Invalidation ─────────────────────────────────────────────────────────────
@@ -413,30 +232,24 @@ export async function fetchOpencodeGoQuota(
  */
 export function invalidateOpencodeQuotaCache(connectionId: string): void {
   quotaCache.delete(connectionId);
-  quotaCache.delete(`${connectionId}${CONSOLE_CACHE_SUFFIX}`);
 }
 
 // ─── Registration ─────────────────────────────────────────────────────────────
 
 /**
- * Register the OpenCode quota fetcher with the preflight and monitor systems
- * for all three provider variants: opencode-go, opencode, opencode-zen.
+ * Register the official usage fetcher for every OpenCode provider variant:
+ * opencode-go, opencode-zen, and the legacy free-provider entry `opencode`.
  *
  * Call this once at server startup (in chat.ts, before registerGenericQuotaFetchers).
  */
 export function registerOpencodeQuotaFetcher(): void {
-  const windows = [OPENCODE_WINDOW_5H, OPENCODE_WINDOW_WEEKLY, OPENCODE_WINDOW_MONTHLY];
-
-  // opencode-go: console status API first (workspace id + session cookie),
-  // legacy API-key endpoint as the fallback.
-  registerQuotaFetcher("opencode-go", fetchOpencodeGoQuota);
-  registerMonitorFetcher("opencode-go", fetchOpencodeGoQuota);
-  registerQuotaWindows("opencode-go", windows);
-
-  // opencode / opencode-zen keep the legacy API-key path only.
-  for (const provider of ["opencode", "opencode-zen"] as const) {
+  for (const provider of ["opencode-go", "opencode", "opencode-zen"] as const) {
     registerQuotaFetcher(provider, fetchOpencodeQuota);
     registerMonitorFetcher(provider, fetchOpencodeQuota);
-    registerQuotaWindows(provider, windows);
+    registerQuotaWindows(provider, [
+      OPENCODE_WINDOW_5H,
+      OPENCODE_WINDOW_WEEKLY,
+      OPENCODE_WINDOW_MONTHLY,
+    ]);
   }
 }

@@ -21,6 +21,7 @@
     "src/sse/",
     "src/types/",
     ".env.example",
+    "scripts/ops/opencode-free-relay.ts",
     "scripts/build/postinstall.mjs",
     "scripts/build/fixTlsClientNodeBinary.mjs",
     "bin/cli/runtime/",

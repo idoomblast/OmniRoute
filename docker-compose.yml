@@ -42,6 +42,7 @@ x-common: &common
     - LIVE_WS_HOST=${LIVE_WS_HOST:-0.0.0.0}
     - LIVE_WS_ALLOWED_ORIGINS=${LIVE_WS_ALLOWED_ORIGINS:-http://localhost:20128,http://127.0.0.1:20128}
     - REDIS_URL=${REDIS_URL:-redis://redis:6379}
+    - OPENCODE_FREE_TIER_RELAY_URL=${OPENCODE_FREE_TIER_RELAY_URL:-http://127.0.0.1:20199}
   volumes:
     - ./data:/app/data
   healthcheck:
@@ -150,6 +151,7 @@ services:
       - LIVE_WS_PORT=${LIVE_WS_PORT:-20132}
       - LIVE_WS_HOST=${LIVE_WS_HOST:-0.0.0.0}
       - LIVE_WS_ALLOWED_ORIGINS=${LIVE_WS_ALLOWED_ORIGINS:-http://localhost:20128,http://127.0.0.1:20128}
+      - OPENCODE_FREE_TIER_RELAY_URL=${OPENCODE_FREE_TIER_RELAY_URL:-http://127.0.0.1:20199}
       - CLI_MODE=host
       - CLI_EXTRA_PATHS=/host-local/bin:/host-node/bin
       - CLI_CONFIG_HOME=/host-home

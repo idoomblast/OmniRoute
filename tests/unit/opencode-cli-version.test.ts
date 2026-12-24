@@ -40,7 +40,7 @@ test("refresh resolves live from the npm registry JSON API (no npm binary)", asy
   }) as typeof fetch;
   try {
     assert.equal(await refreshOpencodeCliVersion(), "9.9.9");
-    assert.equal(url, "https://registry.npmjs.org/opencode-ai/latest");
+    assert.equal(url, "https://registry.npmjs.org/@opencode/cli/latest");
     assert.equal(getCachedOpencodeCliVersion(), "9.9.9");
   } finally {
     globalThis.fetch = originalFetch;

@@ -1,7 +1,11 @@
 import { createHash, randomBytes, randomUUID } from "crypto";
 import { setUserAgentHeader } from "../executors/base.ts";
 import { generateSessionId } from "../services/sessionManager.ts";
-import { getCachedOpencodeCliVersion, refreshOpencodeCliVersion } from "./opencodeCliVersion.ts";
+import {
+  getCachedOpencodeCliVersion,
+  OPENCODE_CLI_VERSION_FALLBACK,
+  refreshOpencodeCliVersion,
+} from "./opencodeCliVersion.ts";
 import {
   resolveOpencodeSessionIdentity,
   type OpencodeSessionBody,
@@ -12,15 +16,36 @@ import {
  * exists to be recent enough, not to impersonate a build: any `opencode/<>=1.17>` passes.
  * Overridable through the existing OPENCODE_USER_AGENT (or <PROVIDER>_USER_AGENT) knob.
  */
-export const DEFAULT_OPENCODE_USER_AGENT = "opencode/1.18.31";
+export const DEFAULT_OPENCODE_USER_AGENT = `opencode/${OPENCODE_CLI_VERSION_FALLBACK}`;
 
 /** Canonical OpenCode session id shape: `ses_` + 12 hex + 14 base62. */
 export const OPENCODE_SESSION_PATTERN = /^ses_[0-9a-f]{12}[0-9A-Za-z]{14}$/;
 /** Same shape for the request id, which the upstream accepts but does not validate. */
 export const OPENCODE_REQUEST_PATTERN = /^msg_[0-9a-f]{12}[0-9A-Za-z]{14}$/;
 
+/**
+ * The free-tier gate checks the session id's *value*, not its shape: the upstream decodes
+ * the 12 hex digits back through OpenCode CLI's `Identifier.descending()` layout, where
+ * the low 12 bits hold `0xFFF - counter` (counter 0–63). Only a low-12 landing in
+ * `0xFC0–0xFFF` passes — `counter = 64` renders `fbf` and is refused (measured against
+ * opencode.ai/zen free tier, enforced since 2026-10-13). `OPENCODE_SESSION_PATTERN` alone
+ * accepts any 12 hex digits, so an out-of-window counter would slip through and 403.
+ *
+ * 12 hex digits: `[0-9a-f]{9}` timestamp bits, then the low-12 window `f[c-f][0-9a-f]`.
+ */
+export const OPENCODE_SESSION_TIME_PART_PATTERN = /^[0-9a-f]{9}f[c-f][0-9a-f]$/;
+
+/** Whether a `ses_…` id's 12-hex time part carries the accepted descending counter window. */
+export function isValidOpencodeSessionValue(
+  sessionId: string | null | undefined
+): string | undefined {
+  const value = (sessionId || "").trim();
+  if (!OPENCODE_SESSION_PATTERN.test(value)) return undefined;
+  return OPENCODE_SESSION_TIME_PART_PATTERN.test(value.slice(4, 16)) ? value : undefined;
+}
+
 const MINIMUM_USER_AGENT_MINOR = 17;
-const USER_AGENT_VERSION_RE = /opencode\/(?:[a-z]+\/)?v?(\d+)\.(\d+)/i;
+const USER_AGENT_VERSION_RE = /opencode\/(?:[a-z0-9-]+\/)?v?(\d+)\.(\d+)/i;
 
 /** Whether a User-Agent already satisfies the upstream contract, so it must be kept. */
 export function satisfiesOpencodeUserAgentContract(userAgent: string | null | undefined): boolean {
@@ -84,6 +109,23 @@ export function resolveOpencodeCliDefaults(
 
 const BASE62 = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
 
+/** The within-millisecond sequence OpenCode's `Identifier.descending()` inverts. */
+const OPENCODE_SESSION_COUNTER = 1n;
+const OPENCODE_SESSION_MASK_48 = 0xffffffffffffn;
+/** Bits the hash may carry into the inverted low-48 (48 bits − the 12 reserved for counter). */
+const OPENCODE_SESSION_TS_MAX = 0xfffffffffn;
+
+/** Relay mode: the upstream refuses a session whose decoded timestamp is older than 17 days. */
+const RELAY_SESSION_MAX_AGE_MS = 17n * 86_400_000n;
+
+function isRecentSessionValue(session: string): boolean {
+  const decoded = ~BigInt(`0x${session.slice(4, 16)}`) & OPENCODE_SESSION_MASK_48;
+  const ts = decoded >> 12n;
+  const now = BigInt(Date.now()) & OPENCODE_SESSION_TS_MAX;
+  const age = (now - ts + (OPENCODE_SESSION_TS_MAX + 1n)) & OPENCODE_SESSION_TS_MAX;
+  return age < RELAY_SESSION_MAX_AGE_MS;
+}
+
 function base62From(bytes: Buffer, length: number): string {
   return Array.from(bytes.subarray(0, length), (byte) => BASE62[byte % 62]).join("");
 }
@@ -91,15 +133,37 @@ function base62From(bytes: Buffer, length: number): string {
 /**
  * Render an id in the canonical OpenCode shape (`<prefix>` + 12 hex + 14 base62).
  *
- * The upstream checks the shape and not the value: 12 arbitrary hex digits pass, so
- * there is no need to reproduce the client's own id algorithm (timestamp plus counter).
- * With a seed the result is deterministic, which is what keeps a conversation on one
- * upstream session — and therefore keeps prompt caching warm — across requests.
+ * For `ses_` the hex half reproduces OpenCode CLI's `Identifier.descending()` encoding:
+ * `descending(ts) = ~(ts << 12 | counter)` over 48 bits, rendered as 12 hex digits. The
+ * upstream free tier decodes it back and only accepts a low 12 bits in `0xFC0–0xFFF`
+ * (counter 0–63), so we invert with `counter = 1` and take the high 36 bits from the top
+ * 36 bits of the seed hash. Staying hash-derived keeps the id deterministic per
+ * conversation (prompt-cache affinity) instead of replaying a timestamp the upstream does
+ * not validate. `msg_` ids are not value-checked upstream, so they keep the plain render.
  */
-function canonicalId(prefix: "ses_" | "msg_", seed?: string): string {
+function canonicalId(prefix: "ses_" | "msg_", seed?: string, recent = false): string {
   const bytes = seed
     ? createHash("sha256").update(`opencode\u0000${prefix}\u0000${seed}`).digest()
     : randomBytes(32);
+  if (prefix === "ses_") {
+    const hashed =
+      ((BigInt(bytes[0]) << 28n) |
+        (BigInt(bytes[1]) << 20n) |
+        (BigInt(bytes[2]) << 12n) |
+        (BigInt(bytes[3]) << 4n) |
+        (BigInt(bytes[4]) >> 4n)) &
+      OPENCODE_SESSION_TS_MAX;
+    // Relay mode (the Bun path of the free tier): the upstream then also refuses a session
+    // whose decoded timestamp is far from now (measured 2026-11-05: hash-random timestamps
+    // 429, timestamps up to 17 days old 200). The time part is then the current UTC day
+    // start minus a hash-derived offset below one day: stable per conversation within a day.
+    const dayMs = 86_400_000n;
+    const ts36 = recent
+      ? ((BigInt(Date.now()) / dayMs) * dayMs - (hashed % dayMs)) & OPENCODE_SESSION_TS_MAX
+      : hashed;
+    const value = ~((ts36 << 12n) | OPENCODE_SESSION_COUNTER) & OPENCODE_SESSION_MASK_48;
+    return `${prefix}${value.toString(16).padStart(12, "0")}${base62From(bytes.subarray(6), 14)}`;
+  }
   return `${prefix}${bytes.subarray(0, 6).toString("hex")}${base62From(bytes.subarray(6), 14)}`;
 }
 
@@ -166,6 +230,7 @@ export function forwardOpencodeClientHeaders(
     synthesizeRequestId?: boolean;
     cliDefaults?: { userAgent: string; client: string; project: string };
     sessionBody?: OpencodeSessionBody;
+    reencodeSession?: boolean;
   }
 ): void {
   // 1. Forward User-Agent
@@ -198,7 +263,12 @@ export function forwardOpencodeClientHeaders(
   // 4. OpencodeExecutor-only: synthesize the OpenCode CLI identity Cloudflare expects
   //    on VPS egress, for any key the client did not supply (#5997).
   if (options?.cliDefaults) {
-    applyCliDefaults(headers, options.cliDefaults, options.sessionBody);
+    applyCliDefaults(
+      headers,
+      options.cliDefaults,
+      options.sessionBody,
+      options.reencodeSession === true
+    );
   }
 }
 
@@ -229,7 +299,8 @@ function applySessionFallback(
 function applyCliDefaults(
   headers: Record<string, string>,
   cliDefaults: { userAgent: string; client: string; project: string },
-  sessionBody?: OpencodeSessionBody
+  sessionBody?: OpencodeSessionBody,
+  reencodeSession = false
 ): void {
   // A client User-Agent is kept only when it already satisfies the upstream contract.
   // The previous rule kept anything starting with `opencode-cli/`, which carries no
@@ -240,8 +311,8 @@ function applyCliDefaults(
   }
   headers["x-opencode-client"] ||= cliDefaults.client;
   headers["x-opencode-project"] ||= cliDefaults.project;
-  // Both ids go out in the canonical shape. A client value already in that shape is kept;
-  // anything else (a UUID from a generic client, an opaque conversation key) is translated
+  // Both ids go out in the canonical shape. A client value already valid is kept; anything
+  // else (a UUID from a generic client, an opaque conversation key) is translated
   // deterministically, so one client conversation still maps to one upstream session.
   const clientRequestId = headers["x-opencode-request"]?.trim();
   headers["x-opencode-request"] =
@@ -249,9 +320,47 @@ function applyCliDefaults(
       ? clientRequestId
       : canonicalId("msg_", clientRequestId || undefined);
   const clientSessionId = headers["x-opencode-session"]?.trim();
-  headers["x-opencode-session"] = clientSessionId
-    ? OPENCODE_SESSION_PATTERN.test(clientSessionId)
+  // On a gated free-tier request the client's session must also decode to the accepted
+  // counter window, or the upstream answers 403 FreeTierError; re-mint it otherwise. In
+  // relay mode the decoded timestamp must also be recent (the upstream 429s old ones).
+  const recentSession = reencodeSession && !!process.env.OPENCODE_FREE_TIER_RELAY_URL?.trim();
+  const validClientSession = reencodeSession
+    ? isValidOpencodeSessionValue(clientSessionId)
+    : undefined;
+  const canonicalClientSession = reencodeSession
+    ? validClientSession && (!recentSession || isRecentSessionValue(validClientSession))
+      ? validClientSession
+      : undefined
+    : clientSessionId && OPENCODE_SESSION_PATTERN.test(clientSessionId)
       ? clientSessionId
-      : canonicalId("ses_", clientSessionId)
-    : canonicalId("ses_", generateSessionId(sessionBody ?? null) ?? undefined);
+      : undefined;
+  const session = clientSessionId
+    ? (canonicalClientSession ?? canonicalId("ses_", clientSessionId, recentSession))
+    : canonicalId("ses_", generateSessionId(sessionBody ?? null) ?? undefined, recentSession);
+  headers["x-opencode-session"] = session;
+}
+
+/**
+ * Build outbound headers for OmniRoute's BACKGROUND calls to opencode.ai — model-catalog
+ * discovery (autoSync/autoFetchModels), quota checks, and any other non-chat fetch. The
+ * upstream flags requests missing an `x-opencode-session` with a bare runtime UA, so the
+ * caller passes the raw connection/workspace seed and applyCliDefaults() canonicalizes it
+ * into the deterministic `ses_…` shape — each connection's background traffic groups under
+ * one identity across daemon restarts instead of looking like a new anonymous client.
+ */
+export function buildOpencodeBackgroundHeaders(options?: {
+  /** Stable seed for the per-caller session id (connection id / workspace id). */
+  seed?: string | null;
+  /** Explicit UA override (defaults to the OpenCode CLI identity). */
+  userAgent?: string;
+}): Record<string, string> {
+  const headers: Record<string, string> = {};
+  const seed = options?.seed?.trim();
+  if (seed && seed.length > 0) headers["x-opencode-session"] = seed;
+  applyCliDefaults(headers, {
+    userAgent: options?.userAgent?.trim() || process.env.OPENCODE_USER_AGENT?.trim() || "opencode",
+    client: process.env.OPENCODE_CLIENT?.trim() || "desktop",
+    project: process.env.OPENCODE_PROJECT?.trim() || "global",
+  });
+  return headers;
 }

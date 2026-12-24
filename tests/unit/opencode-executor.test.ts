@@ -75,14 +75,14 @@ describe("OpencodeExecutor", () => {
     it('resolves "opencode" executor alias to opencode-zen config', async () => {
       const aliasExecutor = new OpencodeExecutor("opencode-zen");
       const result = await aliasExecutor.execute(createInput("deepseek-v4-flash-free"));
-      assert.equal(result.url, "https://opencode.ai/zen/v1/chat/completions");
-      assert.equal(fetchCalls[0].url, "https://opencode.ai/zen/v1/chat/completions");
+      assert.equal(result.url, "https://opencode.ai/inference/v1/chat/completions");
+      assert.equal(fetchCalls[0].url, "https://opencode.ai/inference/v1/chat/completions");
     });
 
     it("routes deepseek-v4-flash-free to chat completions", async () => {
       const result = await zenExecutor.execute(createInput("deepseek-v4-flash-free"));
-      assert.equal(result.url, "https://opencode.ai/zen/v1/chat/completions");
-      assert.equal(fetchCalls[0].url, "https://opencode.ai/zen/v1/chat/completions");
+      assert.equal(result.url, "https://opencode.ai/inference/v1/chat/completions");
+      assert.equal(fetchCalls[0].url, "https://opencode.ai/inference/v1/chat/completions");
     });
 
     it("includes deepseek-v4-flash-free in opencode-zen PROVIDER_MODELS", () => {
@@ -111,12 +111,12 @@ describe("OpencodeExecutor", () => {
 
     it("routes opencode zen default models to chat completions", async () => {
       const minimaxResult = await zenExecutor.execute(createInput("minimax-m2.5-free"));
-      assert.equal(minimaxResult.url, "https://opencode.ai/zen/v1/chat/completions");
-      assert.equal(fetchCalls[0].url, "https://opencode.ai/zen/v1/chat/completions");
+      assert.equal(minimaxResult.url, "https://opencode.ai/inference/v1/chat/completions");
+      assert.equal(fetchCalls[0].url, "https://opencode.ai/inference/v1/chat/completions");
 
       const pickleResult = await zenExecutor.execute(createInput("big-pickle"));
-      assert.equal(pickleResult.url, "https://opencode.ai/zen/v1/chat/completions");
-      assert.equal(fetchCalls[1].url, "https://opencode.ai/zen/v1/chat/completions");
+      assert.equal(pickleResult.url, "https://opencode.ai/inference/v1/chat/completions");
+      assert.equal(fetchCalls[1].url, "https://opencode.ai/inference/v1/chat/completions");
 
       const nanoResult = await zenExecutor.execute(createInput("gpt-5-nano"));
       assert.equal(nanoResult.url, "https://opencode.ai/zen/v1/chat/completions");
@@ -239,13 +239,14 @@ describe("OpencodeExecutor", () => {
       assert.equal(result.headers["Accept"], "text/event-stream");
     });
 
-    it("omits authorization when credentials are missing", async () => {
+    it("sends the anonymous public credential when free-tier credentials are missing", async () => {
+      // The gated lane answers 403 to a real API key and 200 to the literal `public`, so a
+      // keyless free-tier request still states `Bearer public` instead of sending no auth.
       const result = await zenExecutor.execute(createInput("minimax-m2.5-free", true, null));
 
       assert.equal(result.headers["Content-Type"], "application/json");
       assert.equal(result.headers.Accept, "text/event-stream");
-      assert.equal(result.headers.Authorization, undefined);
-      // Synthesized session id (Console Go contract) is still injected.
+      assert.equal(result.headers.Authorization, "Bearer public");
       assert.ok(result.headers["x-opencode-session"]);
       assert.deepEqual(fetchCalls[0].options.headers, result.headers);
     });
