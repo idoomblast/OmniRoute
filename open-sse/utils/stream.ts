@@ -71,6 +71,7 @@ import {
   hasUnsupportedReasoningSignal,
 } from "./reasoningFields.ts";
 import { applyThinkTag, flushThink, initThinkState } from "./thinkTagParser.ts";
+import { createStreamTiming } from "./streamTiming.ts";
 
 /**
  * Race a response body read against a timeout.
@@ -120,6 +121,8 @@ type StreamCompletePayload = {
   error?: string | null;
   errorCode?: string | null;
   ttft?: number | null;
+  /** Stream start → first forwarded chunk carrying user-visible output (role-only skipped). */
+  firstOutputMs?: number | null;
 };
 
 type StreamFailurePayload = {
@@ -841,16 +844,15 @@ export function createSSEStream(options: StreamOptions = {}) {
     lastSeenResponsesSequenceNumber = value;
     return false;
   };
-  const streamStartedAt = Date.now();
-  // #13130: TTFT is the latency to the first SSE chunk forwarded downstream.
-  // Every output pass goes through `forward`, so keepalives and synthetic
-  // events mark it exactly once, same semantics as upstream streamTiming.
-  let firstForwardedAt: number | null = null;
+  const timing = createStreamTiming();
+  // Every output pass goes through `forward`; timing observes chunks until the
+  // first one that carries text, reasoning or a tool call (keepalive and
+  // role-only lifecycle frames are skipped for firstOutputMs).
   const forward = (controller: TransformStreamDefaultController<Uint8Array>, bytes: Uint8Array) => {
-    if (firstForwardedAt === null) firstForwardedAt = Date.now();
+    timing.markForward();
+    timing.observeOutput(bytes);
     controller.enqueue(bytes);
   };
-  const ttftMs = () => (firstForwardedAt === null ? null : firstForwardedAt - streamStartedAt);
 
   let lastToolCallChunkTime: number | null = null;
   let toolFinishTime: number | null = null;
@@ -1191,7 +1193,7 @@ export function createSSEStream(options: StreamOptions = {}) {
       provider,
       model,
       cacheHit: false,
-      latencyMs: Date.now() - streamStartedAt,
+      latencyMs: timing.totalMs(),
       usage: finalUsage,
       costUsd,
     });
@@ -2668,7 +2670,8 @@ export function createSSEStream(options: StreamOptions = {}) {
                 onComplete({
                   status: 200,
                   usage,
-                  ttft: ttftMs(),
+                  ttft: timing.ttftMs(),
+                  firstOutputMs: timing.firstOutputMs(),
                   responseBody,
                   providerPayload: providerPayloadCollector.build(
                     buildStreamSummaryFromEvents(
@@ -2944,7 +2947,8 @@ export function createSSEStream(options: StreamOptions = {}) {
               onComplete({
                 status: 200,
                 usage: state?.usage,
-                ttft: ttftMs(),
+                ttft: timing.ttftMs(),
+                firstOutputMs: timing.firstOutputMs(),
                 responseBody,
                 providerPayload: providerPayloadCollector.build(
                   buildStreamSummaryFromEvents(
